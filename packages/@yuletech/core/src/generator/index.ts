@@ -4,6 +4,7 @@
  */
 
 export * from './cfg-header';
+export * from './contract-header';
 export * from './ecuc-generator';
 export * from './rte-generator';
 export * from './swc-generator';
@@ -56,6 +57,11 @@ export interface GeneratorOptions {
   generateComments?: boolean;
   /** 是否格式化代码 */
   formatCode?: boolean;
+  /**
+   * 确定性输出：省略时间戳与版权年份，使同一输入产出字节一致的文件。
+   * CI 门禁与可复现构建必须开启。
+   */
+  deterministic?: boolean;
 }
 
 /**

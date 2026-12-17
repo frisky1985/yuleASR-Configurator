@@ -10,6 +10,15 @@ export * from './validator';
 // 导出生成器
 export * from './generator';
 
+// 导出 M1 模块配置契约（ASR 发布，ASRCFG 消费）
+export * from './contracts/module-contract';
+
+// 导出 yuleASR 工程适配器（工程文档 → 生成器输入）
+export * from './adapters/yuleasr-project-exporter';
+
+// 导出 yuleASR 工程 ARXML 互转（最小 ECUC 值层）
+export * from './adapters/yuleasr-arxml-bridge';
+
 // 导出 yuleASR 适配器
 export * from './adapters/yuleasr-adapter';
 

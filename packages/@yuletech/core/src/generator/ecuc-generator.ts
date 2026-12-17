@@ -248,7 +248,8 @@ export class EcucCodeGenerator implements CodeGenerator {
       moduleName,
       moduleId,
       vendorId,
-      schema.description || `${schema.label || moduleName} Configuration Header`
+      schema.description || `${schema.label || moduleName} Configuration Header`,
+      { includeDate: !options.deterministic }
     );
 
     content += `\
@@ -367,7 +368,8 @@ export class EcucCodeGenerator implements CodeGenerator {
       moduleName,
       moduleId,
       vendorId,
-      `${schema.label || moduleName} ECU Configuration Source`
+      `${schema.label || moduleName} ECU Configuration Source`,
+      { includeDate: !options.deterministic }
     );
 
     // 桥接模块额外包含驱动头文件以获取 flat 类型定义
@@ -434,7 +436,8 @@ export class EcucCodeGenerator implements CodeGenerator {
       moduleName,
       moduleId,
       vendorId,
-      `${schema.label || moduleName} Post-Build Configuration`
+      `${schema.label || moduleName} Post-Build Configuration`,
+      { includeDate: !options.deterministic }
     );
 
     content += `\
@@ -489,7 +492,8 @@ export class EcucCodeGenerator implements CodeGenerator {
       moduleName,
       moduleId,
       vendorId,
-      `${schema.label || moduleName} Link-Time Configuration`
+      `${schema.label || moduleName} Link-Time Configuration`,
+      { includeDate: !options.deterministic }
     );
 
     content += `\
