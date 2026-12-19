@@ -432,13 +432,15 @@ export class EcucCodeGenerator implements CodeGenerator {
       { includeDate: !options.deterministic }
     );
 
-    // 桥接模块额外包含驱动头文件以获取 flat 类型定义
+    // 桥接模块额外包含驱动头文件以获取 flat 类型定义。
+    // 顺序很重要：驱动 own Cfg.h 是 flat 宏的权威来源，先包含它，
+    // 生成头的 #ifndef 保护才会让位于驱动取值，避免 -Werror 下的重复定义。
     if (this.isBridgeModule(moduleName)) {
       const driverHeader = `${moduleName}.h`;
       content += `\
 /*==================[includes]==============================================*/
-#include "${headerName}"
 #include "${driverHeader}"
+#include "${headerName}"
 
 `;
     } else {
@@ -662,7 +664,11 @@ ${content}
       }
 
       const formattedValue = formatCValue(value, param.type);
+      // #ifndef 保护：桥接模块的驱动 own Cfg.h 仍是该宏的权威来源，
+      // 生成头只提供缺省值，避免同 TU 内重复定义（-Werror 下会直接失败）。
+      content += `#ifndef ${macroName}\n`;
       content += `#define ${macroName}    ${formattedValue}\n`;
+      content += `#endif /* ${macroName} */\n`;
 
       // AUTOSAR 标准 DEV_ERROR_DETECT 宏别名
       // (如 CAN_CANDEVERRORDETECT → CAN_DEV_ERROR_DETECT，保证桥接代码中的标准宏名可用)
@@ -783,7 +789,10 @@ ${content}
     const typeNames = collectContainerTypeNames(schema.containers ?? [], moduleName);
     for (const reference of container.references ?? []) {
       const targetType = typeNames.get(reference.target) ?? `${moduleName}_${reference.target}Type`;
-      content += `${pad}    const ${targetType}* ${reference.name};\n`;
+      // 多值引用指向 *_Refs 静态数组（元素为 const T* const），成员必须是指针的指针。
+      content += reference.multiple
+        ? `${pad}    const ${targetType}* const* ${reference.name};\n`
+        : `${pad}    const ${targetType}* ${reference.name};\n`;
       if (reference.multiple) {
         content += `${pad}    uint16 Num${capitalize(reference.name)};\n`;
       }

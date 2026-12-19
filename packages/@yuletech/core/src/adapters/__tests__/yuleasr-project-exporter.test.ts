@@ -316,6 +316,28 @@ describe('嵌套容器实例', () => {
     expect(source).toContain('.HohType = (Can_HohTypeType)CAN_HOH_TYPE_RECEIVE');
     expect(source).toContain('.Filtering = STD_ON');
   });
+
+  it('参数宏带 #ifndef 保护，不与驱动 own Cfg.h 重复定义', async () => {
+    const { schemas, configs } = buildGenerationInputs([resolveCan()]);
+    const result = await new EcucCodeGenerator().generate(configs.Can, schemas.Can, {
+      outputDir: '.',
+      generateComments: true,
+      deterministic: true,
+      compiler: 'gcc',
+    });
+
+    const header = result.files.find(file => /Ecuc_Can_Cfg\.h$/.test(file.path))?.content ?? '';
+    // 只看「parameter macros」段：每一条参数宏都必须带 #ifndef 保护
+    const paramBlock =
+      header.split('/*==================[parameter macros]')[1]?.split('/*==================[')[0] ??
+      '';
+    const defines = (paramBlock.match(/^#define CAN_.*/gm) ?? []).filter(
+      line => !line.includes('_COUNT')
+    );
+    const guards = paramBlock.match(/^#ifndef CAN_/gm) ?? [];
+    expect(defines.length).toBeGreaterThan(0);
+    expect(guards.length).toBeGreaterThanOrEqual(defines.length);
+  });
 });
 
 const adcContractRaw = {
@@ -493,7 +515,8 @@ describe('引用参数与 CHOICE 容器', () => {
       compiler: 'gcc',
     });
     const header = result.files.find(file => /Ecuc_Adc_Cfg\.h$/.test(file.path))?.content ?? '';
-    expect(header).toContain('const Adc_AdcGroup_AdcChannelType* adc_group_definition;');
+    // 多值引用是指针数组：成员类型必须是指针的指针，才能与 *_Refs 数组名对上
+    expect(header).toContain('const Adc_AdcGroup_AdcChannelType* const* adc_group_definition;');
     expect(header).toContain('uint16 NumAdcGroupDefinition;');
 
     const lcfg = result.files.find(file => /Ecuc_Adc_Lcfg\.c$/.test(file.path))?.content ?? '';
