@@ -1589,8 +1589,12 @@ ${content}
 
     let content = '';
 
-    // 确定哪些参数可以在 Post-Build 时修改
-    const pbParams = schema.parameters.filter(p => !p.readonly);
+    // 确定哪些参数可以在 Post-Build 时修改：
+    // 契约显式标记 postBuild 时只取标记项；未标记的模块沿用旧的 readonly 规则
+    const hasExplicitPostBuild = schema.parameters.some(param => param.postBuild !== undefined);
+    const pbParams = hasExplicitPostBuild
+      ? schema.parameters.filter(param => param.postBuild === true)
+      : schema.parameters.filter(p => !p.readonly);
 
     if (pbParams.length > 0) {
       content += `/* Post-Build configurable parameters */\n`;

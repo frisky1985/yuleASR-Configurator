@@ -205,6 +205,8 @@ export interface ModuleParameter {
   validation?: ValidationRule[];
   /** 是否只读 */
   readonly?: boolean;
+  /** post-build 可修改（契约显式标记时才设置） */
+  postBuild?: boolean;
   /** 是否必需 */
   required?: boolean;
   /** 参数分组 */

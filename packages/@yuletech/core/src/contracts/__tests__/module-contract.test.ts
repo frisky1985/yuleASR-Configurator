@@ -56,6 +56,16 @@ describe('parseModuleContract', () => {
     expect(result.contract).toBeNull();
     expect(result.errors.join('\n')).toContain('values');
   });
+
+  it('postBuild 非布尔值时 fail-closed', () => {
+    const broken = {
+      ...contract,
+      parameters: [{ key: 'baudrate', type: 'integer', default: 500000, postBuild: 'yes' }],
+    };
+    const result = parseModuleContract(broken, 'Can.contract.json');
+    expect(result.contract).toBeNull();
+    expect(result.errors.join('\n')).toContain('parameters[0].postBuild 必须是布尔值');
+  });
 });
 
 describe('validateProjectAgainstContracts', () => {

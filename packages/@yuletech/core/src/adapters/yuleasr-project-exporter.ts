@@ -249,6 +249,7 @@ export function schemaFromContract(contract: ModuleContract): ModuleSchema {
     default: parameter.default,
     min: parameter.min,
     max: parameter.max,
+    postBuild: parameter.postBuild,
     options:
       parameter.type === 'enum'
         ? (parameter.values ?? []).map(value => ({

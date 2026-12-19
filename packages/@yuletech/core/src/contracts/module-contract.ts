@@ -24,6 +24,8 @@ export interface ContractParameter {
   max?: number;
   values?: unknown[];
   items?: 'boolean' | 'integer' | 'string';
+  /** post-build 可修改（对应 AUTOSAR VariantPostBuild）；未标记时按模块默认策略 */
+  postBuild?: boolean;
   description?: string;
 }
 
@@ -274,6 +276,9 @@ function validateParameterList(
     }
     if (!('default' in item)) {
       fail(`${at}.default 缺失`);
+    }
+    if (item.postBuild !== undefined && typeof item.postBuild !== 'boolean') {
+      fail(`${at}.postBuild 必须是布尔值`);
     }
     if (item.type === 'enum' && !Array.isArray(item.values)) {
       fail(`${at}: type=enum 时必须提供 values`);

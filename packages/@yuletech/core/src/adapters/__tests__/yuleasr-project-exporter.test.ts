@@ -750,6 +750,49 @@ describe('深层容器与 post-build 变体', () => {
     expect(pbcfg).toContain('AdcGroup_Instances[1]');
   });
 
+  it('显式 postBuild 标记只把可修改参数落入 PostBuildConfig', async () => {
+    const parsed = parseModuleContract(
+      {
+        ...adcContractRaw,
+        parameters: [
+          { ...adcContractRaw.parameters[0], postBuild: false },
+          {
+            key: 'general.sample_rate',
+            macro: 'ADC_SAMPLE_RATE',
+            type: 'integer',
+            default: 1000,
+            postBuild: true,
+          },
+          { key: 'general.resolution', macro: 'ADC_RESOLUTION', type: 'integer', default: 12 },
+        ],
+      },
+      'Adc.contract.json'
+    );
+    expect(parsed.errors).toEqual([]);
+    const modules = parseProjectDocument({ modules: [{ name: 'Adc' }] }, 'pb-params.yuleasr.json');
+    const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
+    expect(validation.errors).toEqual([]);
+
+    const { schemas, configs } = buildGenerationInputs(validation.modules);
+    expect(schemas.Adc.parameters.map(parameter => parameter.postBuild)).toEqual([
+      false,
+      true,
+      undefined,
+    ]);
+    const result = await new EcucCodeGenerator().generate(configs.Adc, schemas.Adc, {
+      outputDir: '.',
+      generateComments: true,
+      deterministic: true,
+      compiler: 'gcc',
+    });
+
+    const pbcfg = result.files.find(file => /Ecuc_Adc_PBcfg\.c$/.test(file.path))?.content ?? '';
+    expect(pbcfg).toContain('Adc_ConfigSetType Adc_PostBuildConfig = {');
+    expect(pbcfg).toContain('.sample_rate = ((uint16)1000U)');
+    expect(pbcfg).not.toContain('.dev_error_detect =');
+    expect(pbcfg).not.toContain('.resolution =');
+  });
+
   it('CHOICE 容器在 ARXML 中用 ECUC-CHOICE-CONTAINER-DEF', () => {
     const parsed = parseModuleContract(
       {
