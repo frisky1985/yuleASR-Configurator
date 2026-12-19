@@ -1065,7 +1065,8 @@ ${content}
     // 桥接模块的容器类型由驱动头文件(Can.h/Mcu.h/Port.h)定义，ECUC 不重复定义
     if (!this.isBridgeModule(moduleName)) {
       if (schema.containers) {
-        for (const container of schema.containers) {
+        // 类型定义同样按引用依赖排序：引用成员指向的目标类型必须先定义
+        for (const container of this.orderContainersByReference(schema.containers)) {
           content += this.generateContainerTypeDef(moduleName, container, schema, 0, []);
         }
       }
@@ -1434,109 +1435,103 @@ ${content}
     options: GeneratorOptions,
     parentContainerName?: string
   ): string {
-    let content = '';
+    if (instances.length === 0) return '';
+
     // 使用链式命名避免与驱动类型冲突
     const typeQualifier = parentContainerName
       ? `${parentContainerName}_${container.name}`
       : container.name;
     const containerType = `${moduleName}_${typeQualifier}Type`;
 
-    // 生成子容器实例数组 — 使用内联 struct initializers 避免 C99 static const 引用限制
-    // C99 标准不允许在 static storage duration 的 initializer 中引用另一个 static const 变量
-    if (instances.length > 0) {
-      if (options.generateComments) {
-        content += `/** @brief ${container.name} sub-instance array (under ${parentPrefix}) */\n`;
-      }
-      content += `static const ${containerType} ${parentPrefix}_${container.name}_Instances[${instances.length}] = {\n`;
+    // 更深层子容器数组与引用数组必须先于本数组定义：
+    // 数组初始化列表里不允许再出现变量定义（C 语法）。
+    let preamble = '';
+    let body = '';
 
-      for (let i = 0; i < instances.length; i++) {
-        const instance = instances[i];
+    for (let i = 0; i < instances.length; i++) {
+      const instance = instances[i];
 
-        // 更深层子容器实例（内联 struct 之前生成）
-        const deepChildContent: string[] = [];
-        if (container.children) {
-          for (const child of container.children) {
-            const childInstances = instance.children?.[child.name] || [];
-            if (childInstances.length > 0) {
-              const nested = this.generateSubContainerInstances(
-                child,
-                childInstances,
-                schema,
-                moduleName,
-                `${parentPrefix}_${container.name}_${i}`,
-                options,
-                typeQualifier
-              );
-              if (nested) {
-                deepChildContent.push(nested);
-              }
-            }
+      // 更深层子容器实例（在本数组之前定义）
+      if (container.children) {
+        for (const child of container.children) {
+          const childInstances = instance.children?.[child.name] || [];
+          if (childInstances.length > 0) {
+            preamble += this.generateSubContainerInstances(
+              child,
+              childInstances,
+              schema,
+              moduleName,
+              `${parentPrefix}_${container.name}_${i}`,
+              options,
+              typeQualifier
+            );
           }
         }
-        // 更深层子容器内容放在数组之前
-        for (const dcc of deepChildContent) {
-          content += dcc;
-        }
+      }
 
-        // 引用参数：多值引用先落成静态指针数组（内联实例同样适用）
-        let subReferenceInit = '';
-        for (const reference of container.references ?? []) {
-          const value = instance.parameters[reference.name];
-          if (value === undefined) continue;
-          const raw = Array.isArray(value) ? value : [value];
-          const targets = raw
-            .map(item => (typeof item === 'string' ? referenceTargetCName(item) : null))
-            .filter((item): item is string => item !== null);
-          if (targets.length !== raw.length) continue;
-          if (reference.multiple) {
-            const arrayName = `${parentPrefix}_${container.name}_${i}_${reference.name}_Refs`;
-            const targetType =
-              collectContainerTypeNames(schema.containers ?? [], moduleName).get(
-                reference.target
-              ) ?? `${moduleName}_${reference.target}Type`;
-            content += `static const ${targetType}* const ${arrayName}[${targets.length}] = {\n`;
-            for (const target of targets) {
-              content += `    ${target},\n`;
-            }
-            content += `};\n\n`;
-            subReferenceInit += `        .${reference.name} = ${arrayName},\n`;
-            subReferenceInit += `        .Num${capitalize(reference.name)} = ${targets.length}U,\n`;
+      // 引用参数：多值引用先落成静态指针数组
+      let referenceInit = '';
+      for (const reference of container.references ?? []) {
+        const value = instance.parameters[reference.name];
+        if (value === undefined) continue;
+        const raw = Array.isArray(value) ? value : [value];
+        const targets = raw
+          .map(item => (typeof item === 'string' ? referenceTargetCName(item) : null))
+          .filter((item): item is string => item !== null);
+        if (targets.length !== raw.length) continue;
+        if (reference.multiple) {
+          const arrayName = `${parentPrefix}_${container.name}_${i}_${reference.name}_Refs`;
+          const targetType =
+            collectContainerTypeNames(schema.containers ?? [], moduleName).get(reference.target) ??
+            `${moduleName}_${reference.target}Type`;
+          preamble += `static const ${targetType}* const ${arrayName}[${targets.length}] = {\n`;
+          for (const target of targets) {
+            preamble += `    ${target},\n`;
+          }
+          preamble += `};\n\n`;
+          referenceInit += `        .${reference.name} = ${arrayName},\n`;
+          referenceInit += `        .Num${capitalize(reference.name)} = ${targets.length}U,\n`;
+        } else {
+          referenceInit += `        .${reference.name} = ${targets[0]},\n`;
+        }
+      }
+
+      // 内联 struct 初始化
+      body += `{\n`;
+      for (const paramName of containerParameterNames(container)) {
+        const type = containerParameterType(container, schema, paramName);
+        const value = instance.parameters[paramName];
+        if (value !== undefined && type) {
+          body += `        .${paramName} = ${formatCValue(value, type)},\n`;
+        }
+      }
+
+      // 更深层子容器引用
+      if (container.children) {
+        for (const child of container.children) {
+          const childInstances = instance.children?.[child.name] || [];
+          const arrayName = `${parentPrefix}_${container.name}_${i}_${child.name}_Instances`;
+          if (childInstances.length > 0) {
+            body += `        .${child.name}s = ${arrayName},\n`;
+            body += `        .Num${child.name}s = ${childInstances.length}U,\n`;
           } else {
-            subReferenceInit += `        .${reference.name} = ${targets[0]},\n`;
+            body += `        .${child.name}s = NULL_PTR,\n`;
+            body += `        .Num${child.name}s = 0U,\n`;
           }
         }
-
-        // 内联 struct 定义
-        content += `{\n`;
-        for (const paramName of containerParameterNames(container)) {
-          const type = containerParameterType(container, schema, paramName);
-          const value = instance.parameters[paramName];
-          if (value !== undefined && type) {
-            content += `        .${paramName} = ${formatCValue(value, type)},\n`;
-          }
-        }
-
-        // 更深层子容器引用
-        if (container.children) {
-          for (const child of container.children) {
-            const childInstances = instance.children?.[child.name] || [];
-            const arrayName = `${parentPrefix}_${container.name}_${i}_${child.name}_Instances`;
-            if (childInstances.length > 0) {
-              content += `        .${child.name}s = ${arrayName},\n`;
-              content += `        .Num${child.name}s = ${childInstances.length}U,\n`;
-            } else {
-              content += `        .${child.name}s = NULL_PTR,\n`;
-              content += `        .Num${child.name}s = 0U,\n`;
-            }
-          }
-        }
-
-        content += subReferenceInit;
-        content += `},\n`;
       }
 
-      content += `};\n\n`;
+      body += referenceInit;
+      body += `},\n`;
     }
+
+    let content = preamble;
+    if (options.generateComments) {
+      content += `/** @brief ${container.name} sub-instance array (under ${parentPrefix}) */\n`;
+    }
+    content += `static const ${containerType} ${parentPrefix}_${container.name}_Instances[${instances.length}] = {\n`;
+    content += body;
+    content += `};\n\n`;
 
     return content;
   }

@@ -151,12 +151,16 @@ async function buildOutputs({ modules, inputs, contracts }) {
   const files = new Map();
 
   for (const moduleName of modules) {
-    const result = await generator.generate(inputs.configs[moduleName], inputs.schemas[moduleName], {
-      outputDir: '.',
-      generateComments: true,
-      deterministic: true,
-      compiler: 'gcc',
-    });
+    const result = await generator.generate(
+      inputs.configs[moduleName],
+      inputs.schemas[moduleName],
+      {
+        outputDir: '.',
+        generateComments: true,
+        deterministic: true,
+        compiler: 'gcc',
+      }
+    );
     if (!result.success) {
       throw new Error(
         `[${moduleName}] ECUC 生成失败:\n  ${(result.errors ?? ['未知错误']).join('\n  ')}`
@@ -168,7 +172,9 @@ async function buildOutputs({ modules, inputs, contracts }) {
   }
 
   for (const { file, contract } of contracts) {
-    if (!modules.includes(contract.module) || contract.variant !== 'pre-compile') continue;
+    // pre-compile 参数宏与配置对象的落位变体正交：
+    // link-time / post-build 模块同样需要宏头（数组参数仍按生成器规则处理）。
+    if (!modules.includes(contract.module)) continue;
     const resolved = inputs.resolved.get(contract.module);
     if (!resolved) continue;
     const header = generateContractHeader(contract, resolved.values, { contractSource: file });
@@ -243,7 +249,8 @@ async function main() {
     return 1;
   }
 
-  const requested = args.modules ?? projectModules.filter(m => m.enabled !== false).map(m => m.name);
+  const requested =
+    args.modules ?? projectModules.filter(m => m.enabled !== false).map(m => m.name);
   const selected = requested
     .map(name => projectModules.find(module => module.name === name))
     .filter(Boolean);
@@ -254,7 +261,8 @@ async function main() {
   if (!validation.ok) return 1;
 
   const missing = requested.filter(name => !selected.some(module => module.name === name));
-  for (const name of missing) console.warn(`warn: [W_MODULE_ABSENT] 工程中不存在模块 ${name}，已跳过`);
+  for (const name of missing)
+    console.warn(`warn: [W_MODULE_ABSENT] 工程中不存在模块 ${name}，已跳过`);
 
   const modules = validation.modules.map(module => module.name);
   if (modules.length === 0) {
