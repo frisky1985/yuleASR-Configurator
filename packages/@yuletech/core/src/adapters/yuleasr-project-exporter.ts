@@ -48,8 +48,12 @@ const MCAL_MODULES = new Set([
   'Wdg',
 ]);
 
+const SERVICE_MODULES = new Set(['Com', 'PduR', 'NvM', 'Dcm', 'Dem']);
+
 function inferLayer(moduleName: string): ModuleLayer {
-  return MCAL_MODULES.has(moduleName) ? 'MCAL' : 'ECUAL';
+  if (MCAL_MODULES.has(moduleName)) return 'MCAL';
+  if (SERVICE_MODULES.has(moduleName)) return 'Service';
+  return 'ECUAL';
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

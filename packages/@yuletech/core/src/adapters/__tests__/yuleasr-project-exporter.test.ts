@@ -127,6 +127,12 @@ describe('容器实例 → 生成器输入', () => {
     });
   });
 
+  it('Service 模块契约推导为 Service 层而非默认 ECUAL', () => {
+    const parsed = parseModuleContract({ ...portContractRaw, module: 'Com' }, 'Com.contract.json');
+    expect(parsed.errors).toEqual([]);
+    expect(schemaFromContract(parsed.contract!).layer).toBe('Service');
+  });
+
   it('生成器把容器实例落成 Port_PinConfigType 静态表', async () => {
     const { schemas, configs } = buildGenerationInputs([resolvePort()]);
     const result = await new EcucCodeGenerator().generate(configs.Port, schemas.Port, {
@@ -791,6 +797,11 @@ describe('深层容器与 post-build 变体', () => {
     expect(pbcfg).toContain('.sample_rate = ((uint16)1000U)');
     expect(pbcfg).not.toContain('.dev_error_detect =');
     expect(pbcfg).not.toContain('.resolution =');
+
+    const lcfg = result.files.find(file => /Ecuc_Adc_Lcfg\.c$/.test(file.path))?.content ?? '';
+    expect(lcfg).toContain('.dev_error_detect =');
+    expect(lcfg).toContain('.resolution =');
+    expect(lcfg).not.toContain('.sample_rate =');
   });
 
   it('CHOICE 容器在 ARXML 中用 ECUC-CHOICE-CONTAINER-DEF', () => {

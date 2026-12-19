@@ -1287,8 +1287,9 @@ ${content}
     dataBlock += `    .versionInfo = {${parseVersion(config.version).major}, ${parseVersion(config.version).minor}, ${parseVersion(config.version).patch}},\n`;
     dataBlock += `    .instanceCount = ${this.getInstanceCount(config)},\n`;
 
-    // 参数值
+    // 参数值：显式 postBuild 参数只落 PBcfg，避免在 Lcfg 中重复定义可变数据。
     for (const param of schema.parameters) {
+      if (schema.variant !== 'post-build' && param.postBuild === true) continue;
       const value = config.parameters[param.name];
       if (value !== undefined && value !== null) {
         dataBlock += `    .${param.name} = ${formatCValue(value, param.type)},\n`;
