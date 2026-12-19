@@ -62,6 +62,15 @@ function logPluginDelegation(
   warning.push(`使用插件生成器: ${pluginGeneratorName}`);
 }
 
+/**
+ * 参数名 → 合法 C 标识符。
+ * AUTOSAR 宏去掉模块前缀后可能以数字开头（如 CRC_8_MODE → 8_mode），
+ * C 标识符不允许数字开头，此时补模块名前缀（crc_8_mode）。宏名保持原样。
+ */
+function cFieldName(moduleName: string, name: string): string {
+  return /^[A-Za-z_]/.test(name) ? name : `${moduleName.toLowerCase()}_${name}`;
+}
+
 /** snake_case → PascalCase（用于 NumXxx 计数成员） */
 function capitalize(name: string): string {
   return name
@@ -1095,7 +1104,7 @@ ${content}
       for (const param of schema.parameters) {
         if (!config.parameters.hasOwnProperty(param.name)) continue;
         const cType = getCType(param.type);
-        content += `    ${cType} ${param.name};\n`;
+        content += `    ${cType} ${cFieldName(moduleName, param.name)};\n`;
       }
 
       // 容器指针引用（用 const 指针替代内联数组）
@@ -1301,7 +1310,7 @@ ${content}
       if (schema.variant !== 'post-build' && param.postBuild === true) continue;
       const value = config.parameters[param.name];
       if (value !== undefined && value !== null) {
-        dataBlock += `    .${param.name} = ${formatCValue(value, param.type)},\n`;
+        dataBlock += `    .${cFieldName(moduleName, param.name)} = ${formatCValue(value, param.type)},\n`;
       }
     }
 
@@ -1564,7 +1573,7 @@ ${content}
         const value = config.parameters[param.name];
         if (typeof value === 'string' && value) {
           const constName = `${config.module}_${param.name}_STR`;
-          content += `static const char ${constName}[] = "${value}";\n`;
+          content += `__attribute__((unused)) static const char ${constName}[] = "${value}";\n`;
         }
       }
     }
@@ -1613,7 +1622,7 @@ ${content}
       for (const param of pbParams) {
         const value = config.parameters[param.name];
         if (value !== undefined) {
-          content += `    .${param.name} = ${formatCValue(value, param.type)},\n`;
+          content += `    .${cFieldName(moduleName, param.name)} = ${formatCValue(value, param.type)},\n`;
         }
       }
 
