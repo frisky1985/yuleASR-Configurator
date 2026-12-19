@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import {
   parseModuleContract,
+  parseMultiplicity,
   validateProjectAgainstContracts,
   type ModuleContract,
 } from '../module-contract';
@@ -20,7 +21,14 @@ const contract: ModuleContract = {
       type: 'boolean',
       default: true,
     },
-    { key: 'controllers', macro: 'CAN_NUM_CONTROLLERS', type: 'integer', default: 2, min: 1, max: 4 },
+    {
+      key: 'controllers',
+      macro: 'CAN_NUM_CONTROLLERS',
+      type: 'integer',
+      default: 2,
+      min: 1,
+      max: 4,
+    },
     { key: 'baudrate', type: 'integer', default: 500000 },
   ],
 };
@@ -109,5 +117,149 @@ describe('validateProjectAgainstContracts', () => {
     expect(result.ok).toBe(true);
     expect(result.modules).toEqual([]);
     expect(result.warnings.join('\n')).toContain('W_MODULE_DISABLED');
+  });
+});
+
+const portContract: ModuleContract = {
+  schemaVersion: '0.1',
+  module: 'Port',
+  moduleVersion: '1.0.0',
+  arRelease: '4.4.0',
+  variant: 'pre-compile',
+  artifacts: [{ kind: 'header', path: 'config/generated/port_Cfg.h' }],
+  parameters: [{ key: 'ports', macro: 'PORT_NUM_PORTS', type: 'integer', default: 8, min: 1 }],
+  containers: [
+    {
+      key: 'port_pin',
+      name: 'PortPin',
+      multiplicity: '0..*',
+      parameters: [
+        { key: 'pin_id', type: 'integer', default: 0, min: 0, max: 255 },
+        {
+          key: 'pin_direction',
+          type: 'enum',
+          default: 'PORT_PIN_OUT',
+          values: ['PORT_PIN_IN', 'PORT_PIN_OUT'],
+        },
+        { key: 'direction_changeable', type: 'boolean', default: false },
+      ],
+    },
+  ],
+};
+
+describe('契约容器', () => {
+  it('接受带容器的契约', () => {
+    const result = parseModuleContract(portContract, 'Port.contract.json');
+    expect(result.errors).toEqual([]);
+    expect(result.contract?.containers?.[0].name).toBe('PortPin');
+  });
+
+  it('非法 multiplicity 时 fail-closed', () => {
+    const broken = {
+      ...portContract,
+      containers: [{ ...portContract.containers![0], multiplicity: '0..' }],
+    };
+    const result = parseModuleContract(broken, 'Port.contract.json');
+    expect(result.contract).toBeNull();
+    expect(result.errors.join('\n')).toContain('multiplicity');
+  });
+
+  it('同级容器 name 重复时报错', () => {
+    const broken = {
+      ...portContract,
+      containers: [
+        portContract.containers![0],
+        { ...portContract.containers![0], key: 'port_pin2' },
+      ],
+    };
+    const result = parseModuleContract(broken, 'Port.contract.json');
+    expect(result.contract).toBeNull();
+    expect(result.errors.join('\n')).toContain('name 重复');
+  });
+
+  it('parseMultiplicity 解析区间与固定值', () => {
+    expect(parseMultiplicity('0..*')).toEqual({ min: 0, max: Number.POSITIVE_INFINITY });
+    expect(parseMultiplicity('1..4')).toEqual({ min: 1, max: 4 });
+    expect(parseMultiplicity('3')).toEqual({ min: 3, max: 3 });
+  });
+
+  it('容器实例回填默认值并按词元匹配参数', () => {
+    const result = validateProjectAgainstContracts(
+      [
+        {
+          name: 'Port',
+          values: {},
+          containers: [{ name: 'PortPin', instances: [{ pinId: 3, pinDirection: 'PORT_PIN_IN' }] }],
+        },
+      ],
+      [portContract]
+    );
+    expect(result.ok).toBe(true);
+    expect(result.modules[0].containers[0].instances).toEqual([
+      { pin_id: 3, pin_direction: 'PORT_PIN_IN', direction_changeable: false },
+    ]);
+  });
+
+  it('容器实例参数非法时报错', () => {
+    const result = validateProjectAgainstContracts(
+      [
+        {
+          name: 'Port',
+          values: {},
+          containers: [
+            { name: 'PortPin', instances: [{ pin_id: 999, pin_direction: 'PORT_PIN_SIDEWAYS' }] },
+          ],
+        },
+      ],
+      [portContract]
+    );
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toContain('E_RANGE');
+    expect(result.errors.join('\n')).toContain('E_ENUM');
+  });
+
+  it('实例数不满足 multiplicity 时报错', () => {
+    const bounded: ModuleContract = {
+      ...portContract,
+      containers: [{ ...portContract.containers![0], multiplicity: '2..4' }],
+    };
+    const result = validateProjectAgainstContracts(
+      [{ name: 'Port', values: {}, containers: [{ name: 'PortPin', instances: [{}] }] }],
+      [bounded]
+    );
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toContain('E_CONTAINER_MULTIPLICITY');
+  });
+
+  it('契约要求最小实例数但工程未提供时报错', () => {
+    const bounded: ModuleContract = {
+      ...portContract,
+      containers: [{ ...portContract.containers![0], multiplicity: '1..*' }],
+    };
+    const result = validateProjectAgainstContracts([{ name: 'Port', values: {} }], [bounded]);
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toContain('E_CONTAINER_MISSING');
+  });
+
+  it('未声明容器时报错，未知实例字段只告警', () => {
+    const unknownContainer = validateProjectAgainstContracts(
+      [{ name: 'Port', values: {}, containers: [{ name: 'PortPinGroup', instances: [{}] }] }],
+      [portContract]
+    );
+    expect(unknownContainer.ok).toBe(false);
+    expect(unknownContainer.errors.join('\n')).toContain('E_CONTAINER_UNKNOWN');
+
+    const unknownField = validateProjectAgainstContracts(
+      [
+        {
+          name: 'Port',
+          values: {},
+          containers: [{ name: 'port_pin', instances: [{ pin_id: 1, pull_strength: 2 }] }],
+        },
+      ],
+      [portContract]
+    );
+    expect(unknownField.ok).toBe(true);
+    expect(unknownField.warnings.join('\n')).toContain('W_CONTAINER_PARAM_UNKNOWN');
   });
 });

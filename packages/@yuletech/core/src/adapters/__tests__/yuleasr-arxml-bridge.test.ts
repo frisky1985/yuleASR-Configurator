@@ -12,7 +12,12 @@ const contract: ModuleContract = {
   variant: 'pre-compile',
   artifacts: [{ kind: 'header', path: 'config/generated/can_Cfg.h' }],
   parameters: [
-    { key: 'general.dev_error_detect', macro: 'CAN_DEV_ERROR_DETECT', type: 'boolean', default: true },
+    {
+      key: 'general.dev_error_detect',
+      macro: 'CAN_DEV_ERROR_DETECT',
+      type: 'boolean',
+      default: true,
+    },
     { key: 'controllers', macro: 'CAN_NUM_CONTROLLERS', type: 'integer', default: 2, min: 1 },
     { key: 'supported_baudrates', type: 'array', items: 'integer', default: [125000, 500000] },
   ],
@@ -45,5 +50,75 @@ describe('yuleASR project ↔ ARXML', () => {
 
   it('导出结果确定性', () => {
     expect(projectToArxml([resolved])).toBe(projectToArxml([resolved]));
+  });
+});
+
+const portContract: ModuleContract = {
+  schemaVersion: '0.1',
+  module: 'Port',
+  moduleVersion: '1.0.0',
+  arRelease: '4.4.0',
+  variant: 'pre-compile',
+  artifacts: [{ kind: 'header', path: 'config/generated/port_Cfg.h' }],
+  parameters: [{ key: 'ports', macro: 'PORT_NUM_PORTS', type: 'integer', default: 8, min: 1 }],
+  containers: [
+    {
+      key: 'port_pin',
+      name: 'PortPin',
+      multiplicity: '0..*',
+      parameters: [
+        { key: 'pin_id', type: 'integer', default: 0, min: 0, max: 255 },
+        {
+          key: 'pin_direction',
+          type: 'enum',
+          default: 'PORT_PIN_OUT',
+          values: ['PORT_PIN_IN', 'PORT_PIN_OUT'],
+        },
+      ],
+    },
+  ],
+};
+
+const resolvedPort: ResolvedModule = validateProjectAgainstContracts(
+  [
+    {
+      name: 'Port',
+      values: {},
+      containers: [
+        {
+          name: 'PortPin',
+          instances: [{ pin_id: 1, pin_direction: 'PORT_PIN_IN' }, { pin_id: 2 }],
+        },
+      ],
+    },
+  ],
+  [portContract]
+).modules[0];
+
+describe('容器实例 ARXML 往返', () => {
+  it('每个实例导出为独立 ECUC-CONTAINER-VALUE，定义引用指向容器定义', () => {
+    const arxml = projectToArxml([resolvedPort]);
+    expect(arxml).toContain('<SHORT-NAME>PortPin_0</SHORT-NAME>');
+    expect(arxml).toContain('<SHORT-NAME>PortPin_1</SHORT-NAME>');
+    expect(
+      arxml.match(/<DEFINITION-REF DEST="ECUC-PARAM-CONF-CONTAINER-DEF">Port\/PortPin</g)
+    ).toHaveLength(2);
+  });
+
+  it('ARXML → 工程后容器实例可重新校验通过', () => {
+    const modules = arxmlToProject(projectToArxml([resolvedPort]), 'port.arxml');
+    expect(modules[0].containers).toEqual([
+      {
+        name: 'PortPin',
+        instances: [
+          { pin_id: 1, pin_direction: 'PORT_PIN_IN' },
+          { pin_id: 2, pin_direction: 'PORT_PIN_OUT' },
+        ],
+      },
+    ]);
+
+    const validation = validateProjectAgainstContracts(modules, [portContract]);
+    expect(validation.ok).toBe(true);
+    expect(validation.modules[0].containers[0].instances).toHaveLength(2);
   });
 });

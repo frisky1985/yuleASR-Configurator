@@ -33,7 +33,10 @@ export interface ArxmlExportParameter {
 
 /** 导出容器（可递归嵌套） */
 export interface ArxmlExportContainer {
+  /** 实例短名（SHORT-NAME，同一定义多实例时必须唯一） */
   name: string;
+  /** 容器定义名（DEFINITION-REF 末段）；缺省与 name 相同 */
+  definition?: string;
   parameters?: ArxmlExportParameter[];
   subContainers?: ArxmlExportContainer[];
   multiple?: boolean;
@@ -104,7 +107,7 @@ function serializeParam(p: ArxmlExportParameter, indent: string): string {
 
 /** 容器递归序列化（SUB-CONTAINERS / PARAMETER-VALUES） */
 function serializeContainer(c: ArxmlExportContainer, baseRef: string, indent: string): string {
-  const ref = `${baseRef}/${c.name}`;
+  const ref = `${baseRef}/${c.definition ?? c.name}`;
   const lines = [
     `${indent}<ECUC-CONTAINER-VALUE>`,
     `${indent}  <SHORT-NAME>${xmlEncode(c.name)}</SHORT-NAME>`,

@@ -8,8 +8,24 @@
  * 单向数据流：契约（可配置空间 + 默认值） ⊕ 工程（覆盖值） → 生成器输入。
  */
 
-import type { ContractParameter, ModuleContract, ProjectModuleValues, ResolvedModule } from '../contracts/module-contract';
-import type { ModuleConfig, ModuleLayer, ModuleSchema, ModuleParameter, ParameterType } from '../types';
+import {
+  parseMultiplicity,
+  type ContractContainer,
+  type ContractParameter,
+  type ModuleContract,
+  type ProjectContainerValues,
+  type ProjectModuleValues,
+  type ResolvedModule,
+} from '../contracts/module-contract';
+import type {
+  ContainerConfig,
+  ContainerSchema,
+  ModuleConfig,
+  ModuleLayer,
+  ModuleSchema,
+  ModuleParameter,
+  ParameterType,
+} from '../types';
 
 /** MCAL 层模块名；用于给没有 layer 字段的契约补默认层级 */
 const MCAL_MODULES = new Set([
@@ -54,6 +70,39 @@ function flattenValues(source: Record<string, unknown>, prefix = ''): Record<str
 }
 
 /**
+ * 解析工程里的容器实例段：`[{ name, instances: [{...}] }]`。
+ * 结构非法直接抛错（fail-closed），避免静默丢实例。
+ */
+function parseContainers(
+  raw: unknown,
+  source: string,
+  where: string
+): ProjectContainerValues[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new Error(`${source}: ${where} 必须是数组`);
+  }
+  return raw.map((entry, index) => {
+    if (!isPlainObject(entry)) {
+      throw new Error(`${source}: ${where}[${index}] 必须是对象`);
+    }
+    if (typeof entry.name !== 'string' || entry.name.length === 0) {
+      throw new Error(`${source}: ${where}[${index}].name 缺失`);
+    }
+    const instances = entry.instances ?? [];
+    if (!Array.isArray(instances)) {
+      throw new Error(`${source}: ${where}[${index}].instances 必须是数组`);
+    }
+    instances.forEach((instance, instanceIndex) => {
+      if (!isPlainObject(instance)) {
+        throw new Error(`${source}: ${where}[${index}].instances[${instanceIndex}] 必须是对象`);
+      }
+    });
+    return { name: entry.name, instances: instances as Array<Record<string, unknown>> };
+  });
+}
+
+/**
  * 解析工程文档（两种受支持格式）。
  * 格式 A：{ version, modules: { Can: { name, enabled, general: {...} } } }（bsw_config.json）
  * 格式 B：{ id, name, modules: [{ name, enabled, parameters: [{ name, value }] }] }（*.yuleasr.json）
@@ -68,12 +117,13 @@ export function parseProjectDocument(raw: unknown, source = '<project>'): Projec
       if (!isPlainObject(value)) {
         throw new Error(`${source}: modules.${moduleName} 必须是对象`);
       }
-      const { name: _name, enabled, version, ...rest } = value;
+      const { name: _name, enabled, version, containers, ...rest } = value;
       return {
         name: typeof value.name === 'string' ? value.name : moduleName,
         version: typeof version === 'string' ? version : undefined,
         enabled: enabled === undefined ? true : Boolean(enabled),
         values: flattenValues(rest),
+        containers: parseContainers(containers, source, `modules.${moduleName}.containers`),
       };
     });
   }
@@ -102,6 +152,7 @@ export function parseProjectDocument(raw: unknown, source = '<project>'): Projec
         version: typeof value.version === 'string' ? value.version : undefined,
         enabled: value.enabled === undefined ? true : Boolean(value.enabled),
         values,
+        containers: parseContainers(value.containers, source, `modules[${index}].containers`),
       };
     });
   }
@@ -149,6 +200,24 @@ function selectedParameters(
   return selected;
 }
 
+/**
+ * 契约容器 → 生成器容器声明。
+ * 容器参数名沿用契约相对 key；生成器按实例 parameters 取值。
+ */
+function containerSchemaOf(container: ContractContainer): ContainerSchema {
+  const { min, max } = parseMultiplicity(container.multiplicity);
+  return {
+    name: container.name,
+    label: container.name,
+    description: container.description,
+    parameters: container.parameters.map(parameter => parameter.key),
+    children: container.containers?.map(containerSchemaOf),
+    multiple: max > 1,
+    minInstances: min,
+    maxInstances: Number.isFinite(max) ? max : undefined,
+  };
+}
+
 /** 由契约推导 ModuleSchema（数组参数不参与宏头生成） */
 export function schemaFromContract(contract: ModuleContract): ModuleSchema {
   const parameters: ModuleParameter[] = selectedParameters(contract).map(({ name, parameter }) => ({
@@ -176,7 +245,21 @@ export function schemaFromContract(contract: ModuleContract): ModuleSchema {
     version: contract.moduleVersion,
     description: `${contract.module} 模块配置（来自 ${contract.module}.contract.json）`,
     parameters,
+    containers: contract.containers?.map(containerSchemaOf),
   };
+}
+
+/** 已解析容器实例 → 生成器 ModuleConfig.containers */
+function containersFromResolved(module: ResolvedModule): Record<string, ContainerConfig[]> {
+  const containers: Record<string, ContainerConfig[]> = {};
+  for (const resolved of module.containers) {
+    containers[resolved.contract.name] = resolved.instances.map((parameters, index) => ({
+      id: `${resolved.contract.name}_${index}`,
+      name: `${resolved.contract.name}_${index}`,
+      parameters,
+    }));
+  }
+  return containers;
 }
 
 /** 由契约 + 工程值构造生成器所需的 ModuleConfig */
@@ -195,7 +278,7 @@ export function configFromContract(module: ResolvedModule): ModuleConfig {
     module: contract.module,
     version: contract.moduleVersion,
     parameters,
-    containers: {},
+    containers: containersFromResolved(module),
     metadata: {
       createdAt: '',
       updatedAt: '',

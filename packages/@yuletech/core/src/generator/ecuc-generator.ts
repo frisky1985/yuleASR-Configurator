@@ -15,6 +15,7 @@
  * @brief   AUTOSAR ECUC Configuration Code Generator
  */
 
+import { normalizeKeyName } from '../contracts/module-contract';
 import { pluginRegistry } from '../plugins/plugin-registry';
 import type { ModuleConfig, ModuleSchema, ContainerConfig, ContainerSchema } from '../types';
 
@@ -53,6 +54,15 @@ function logPluginDelegation(
   const msg = `[ecuc-generator] Delegating generation of "${moduleName}" to plugin generator "${pluginGeneratorName}"`;
   console.info(msg);
   warning.push(`使用插件生成器: ${pluginGeneratorName}`);
+}
+
+/** 容器实例参数名归一化：camelCase / 点号 / 下划线统一为下划线小写 */
+function normalizeInstanceParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(parameters)) {
+    normalized[normalizeKeyName(key)] = value;
+  }
+  return normalized;
 }
 
 /**
@@ -954,16 +964,17 @@ ${content}
 
     if (pinCount > 0) {
       for (let i = 0; i < pinCount; i++) {
-        const pp = pinInstances[i].parameters;
+        // 契约容器参数为下划线小写；统一归一化以兼容 camelCase 实例字段
+        const pp = normalizeInstanceParameters(pinInstances[i].parameters);
         content += `static const Port_PinConfigType PortPin_${i} = {\n`;
-        content += `    .Pin = ${formatCValue(pp['pinId'] ?? i, 'integer')},\n`;
-        content += `    .Direction = (Port_PinDirectionType)${formatCValue(pp['pinDirection'] ?? 0, 'enum')},\n`;
-        content += `    .Mode = ${formatCValue(pp['pinMode'] ?? 0, 'integer')},\n`;
-        content += `    .DirectionChangeable = ${formatCValue(pp['directionChangeable'] ?? false, 'boolean')},\n`;
-        content += `    .ModeChangeable = ${formatCValue(pp['modeChangeable'] ?? false, 'boolean')},\n`;
-        content += `    .InitialLevel = (Port_PinLevelType)${formatCValue(pp['initialLevel'] ?? 0, 'enum')},\n`;
-        content += `    .PullUpEnable = ${formatCValue(pp['pullUpEnable'] ?? false, 'boolean')},\n`;
-        content += `    .PullDownEnable = ${formatCValue(pp['pullDownEnable'] ?? false, 'boolean')},\n`;
+        content += `    .Pin = ${formatCValue(pp['pin_id'] ?? i, 'integer')},\n`;
+        content += `    .Direction = (Port_PinDirectionType)${formatCValue(pp['pin_direction'] ?? 0, 'enum')},\n`;
+        content += `    .Mode = ${formatCValue(pp['pin_mode'] ?? 0, 'integer')},\n`;
+        content += `    .DirectionChangeable = ${formatCValue(pp['direction_changeable'] ?? false, 'boolean')},\n`;
+        content += `    .ModeChangeable = ${formatCValue(pp['mode_changeable'] ?? false, 'boolean')},\n`;
+        content += `    .InitialLevel = (Port_PinLevelType)${formatCValue(pp['initial_level'] ?? 0, 'enum')},\n`;
+        content += `    .PullUpEnable = ${formatCValue(pp['pull_up_enable'] ?? false, 'boolean')},\n`;
+        content += `    .PullDownEnable = ${formatCValue(pp['pull_down_enable'] ?? false, 'boolean')},\n`;
         content += `};\n\n`;
       }
 

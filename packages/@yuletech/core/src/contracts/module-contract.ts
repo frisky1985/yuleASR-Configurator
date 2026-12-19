@@ -32,6 +32,24 @@ export interface ContractArtifact {
   path: string;
 }
 
+/**
+ * ECUC 容器（对应 AUTOSAR ECUC-PARAM-CONF-CONTAINER-DEF）。
+ * 容器不产生实例宏，只进 ECUC 配置对象与 ARXML。
+ */
+export interface ContractContainer {
+  /** 工程配置中的容器键，如 port_pin */
+  key: string;
+  /** ECUC 容器定义名（SHORT-NAME），如 PortPin */
+  name: string;
+  /** 实例数量约束：0..* / 0..n / m..n / n */
+  multiplicity: string;
+  description?: string;
+  /** 容器内参数；key 为容器内相对小写路径 */
+  parameters: ContractParameter[];
+  /** 子容器（SUB-CONTAINERS） */
+  containers?: ContractContainer[];
+}
+
 export interface ModuleContract {
   schemaVersion: string;
   module: string;
@@ -42,6 +60,14 @@ export interface ModuleContract {
   artifacts: ContractArtifact[];
   dependencies?: string[];
   parameters: ContractParameter[];
+  containers?: ContractContainer[];
+}
+
+/** 工程中的容器实例（与具体工程文件格式解耦） */
+export interface ProjectContainerValues {
+  /** 容器定义名，按契约 name/key 归一化匹配 */
+  name: string;
+  instances: Array<Record<string, unknown>>;
 }
 
 /** 工程中的模块实例（与具体工程文件格式解耦） */
@@ -51,6 +77,7 @@ export interface ProjectModuleValues {
   enabled?: boolean;
   /** 键为工程中出现的参数名（契约 key / 宏名 / AUTOSAR 驼峰名均可） */
   values: Record<string, unknown>;
+  containers?: ProjectContainerValues[];
 }
 
 export interface ProjectValidationIssue {
@@ -61,6 +88,12 @@ export interface ProjectValidationIssue {
   message: string;
 }
 
+export interface ResolvedContainer {
+  contract: ContractContainer;
+  /** 每个实例的参数（键为契约容器参数 key，缺省已回填契约 default） */
+  instances: Array<Record<string, unknown>>;
+}
+
 export interface ResolvedModule {
   name: string;
   contract: ModuleContract;
@@ -68,6 +101,8 @@ export interface ResolvedModule {
   values: Record<string, unknown>;
   /** 工程里出现但无法映射到契约的参数名 */
   unresolved: string[];
+  /** 工程里出现的容器实例（按契约声明顺序补齐缺省参数） */
+  containers: ResolvedContainer[];
 }
 
 export interface ProjectValidationResult {
@@ -85,6 +120,11 @@ const MODULE_NAME_RE = /^[A-Z][A-Za-z0-9]*$/;
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 const KEY_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
 const MACRO_RE = /^[A-Z][A-Z0-9_]*$/;
+const CONTAINER_KEY_RE = /^[a-z][a-z0-9_]*$/;
+/** 0..* / 0..n / m..n / n */
+const MULTIPLICITY_RE = /^([01]\.\.(\*|[1-9][0-9]*)|[1-9][0-9]*)$/;
+
+type ContractFail = (message: string) => string;
 
 /**
  * 解析并校验契约文本（fail-closed）。
@@ -118,7 +158,10 @@ export function parseModuleContract(
   if (typeof value.arRelease !== 'string' || !VERSION_RE.test(value.arRelease)) {
     fail('arRelease 缺失或不是 x.y.z');
   }
-  if (typeof value.variant !== 'string' || !VARIANT_VALUES.includes(value.variant as ContractVariant)) {
+  if (
+    typeof value.variant !== 'string' ||
+    !VARIANT_VALUES.includes(value.variant as ContractVariant)
+  ) {
     fail(`variant 必须为 ${VARIANT_VALUES.join(' | ')}`);
   }
   if (value.defaultsSource !== undefined && typeof value.defaultsSource !== 'string') {
@@ -151,43 +194,109 @@ export function parseModuleContract(
   if (!Array.isArray(value.parameters) || value.parameters.length === 0) {
     fail('parameters 至少需要一个参数');
   } else {
-    const seen = new Set<string>();
-    value.parameters.forEach((parameter, index) => {
-      const item = parameter as Record<string, unknown>;
-      const field = `parameters[${index}]`;
-      if (typeof item !== 'object' || item === null) {
-        fail(`${field} 必须是对象`);
-        return;
-      }
-      if (typeof item.key !== 'string' || !KEY_RE.test(item.key)) {
-        fail(`${field}.key 缺失或不是点分小写路径`);
-      } else if (seen.has(item.key)) {
-        fail(`${field}.key 重复: ${item.key}`);
-      } else {
-        seen.add(item.key);
-      }
-      if (item.macro !== undefined && (typeof item.macro !== 'string' || !MACRO_RE.test(item.macro))) {
-        fail(`${field}.macro 必须是全大写宏名`);
-      }
-      if (typeof item.type !== 'string' || !PARAM_TYPES.includes(item.type as ContractParameterType)) {
-        fail(`${field}.type 必须为 ${PARAM_TYPES.join(' | ')}`);
-      }
-      if (!('default' in item)) {
-        fail(`${field}.default 缺失`);
-      }
-      if (item.type === 'enum' && !Array.isArray(item.values)) {
-        fail(`${field}: type=enum 时必须提供 values`);
-      }
-      if (item.type === 'array' && item.items === undefined) {
-        fail(`${field}: type=array 时必须提供 items`);
-      }
-    });
+    validateParameterList(fail, value.parameters, 'parameters');
   }
+  validateContainers(fail, value.containers, 'containers');
 
   if (errors.length > 0) {
     return { contract: null, errors };
   }
   return { contract: value as unknown as ModuleContract, errors };
+}
+
+/** 参数列表校验（模块级与容器级共用；seen 按同级作用域隔离） */
+function validateParameterList(
+  fail: ContractFail,
+  list: unknown[],
+  field: string,
+  seen = new Set<string>()
+): void {
+  list.forEach((parameter, index) => {
+    const item = parameter as Record<string, unknown>;
+    const at = `${field}[${index}]`;
+    if (typeof item !== 'object' || item === null) {
+      fail(`${at} 必须是对象`);
+      return;
+    }
+    if (typeof item.key !== 'string' || !KEY_RE.test(item.key)) {
+      fail(`${at}.key 缺失或不是点分小写路径`);
+    } else if (seen.has(item.key)) {
+      fail(`${at}.key 重复: ${item.key}`);
+    } else {
+      seen.add(item.key);
+    }
+    if (
+      item.macro !== undefined &&
+      (typeof item.macro !== 'string' || !MACRO_RE.test(item.macro))
+    ) {
+      fail(`${at}.macro 必须是全大写宏名`);
+    }
+    if (
+      typeof item.type !== 'string' ||
+      !PARAM_TYPES.includes(item.type as ContractParameterType)
+    ) {
+      fail(`${at}.type 必须为 ${PARAM_TYPES.join(' | ')}`);
+    }
+    if (!('default' in item)) {
+      fail(`${at}.default 缺失`);
+    }
+    if (item.type === 'enum' && !Array.isArray(item.values)) {
+      fail(`${at}: type=enum 时必须提供 values`);
+    }
+    if (item.type === 'array' && item.items === undefined) {
+      fail(`${at}: type=array 时必须提供 items`);
+    }
+  });
+}
+
+/** 容器树校验：同级 key/name 唯一，multiplicity 合法，参数列表合法 */
+function validateContainers(fail: ContractFail, list: unknown, field: string): void {
+  if (list === undefined) return;
+  if (!Array.isArray(list) || list.length === 0) {
+    fail(`${field} 必须是非空数组`);
+    return;
+  }
+  const keys = new Set<string>();
+  const names = new Set<string>();
+  list.forEach((container, index) => {
+    const item = container as Record<string, unknown>;
+    const at = `${field}[${index}]`;
+    if (typeof item !== 'object' || item === null) {
+      fail(`${at} 必须是对象`);
+      return;
+    }
+    if (typeof item.key !== 'string' || !CONTAINER_KEY_RE.test(item.key)) {
+      fail(`${at}.key 缺失或不是小写标识符`);
+    } else if (keys.has(item.key)) {
+      fail(`${at}.key 重复: ${item.key}`);
+    } else {
+      keys.add(item.key);
+    }
+    if (typeof item.name !== 'string' || !MODULE_NAME_RE.test(item.name)) {
+      fail(`${at}.name 缺失或不是首字母大写的标识符`);
+    } else if (names.has(item.name)) {
+      fail(`${at}.name 重复: ${item.name}`);
+    } else {
+      names.add(item.name);
+    }
+    if (typeof item.multiplicity !== 'string' || !MULTIPLICITY_RE.test(item.multiplicity)) {
+      fail(`${at}.multiplicity 必须为 0..* / 0..n / m..n / n`);
+    }
+    if (!Array.isArray(item.parameters) || item.parameters.length === 0) {
+      fail(`${at}.parameters 至少需要一个参数`);
+    } else {
+      validateParameterList(fail, item.parameters, `${at}.parameters`);
+    }
+    validateContainers(fail, item.containers, `${at}.containers`);
+  });
+}
+
+/** 解析 multiplicity：`0..*` / `0..8` / `1..4` / `3` → { min, max }（`*` 为 Infinity） */
+export function parseMultiplicity(text: string): { min: number; max: number } {
+  const [low, high] = text.split('..');
+  const min = Number(low);
+  if (high === undefined) return { min, max: min };
+  return { min, max: high === '*' ? Number.POSITIVE_INFINITY : Number(high) };
 }
 
 // ---------------------------------------------------------------------------
@@ -209,6 +318,11 @@ function dropPrefix(tokens: string[], first: string): string[] {
     return tokens.slice(1);
   }
   return tokens;
+}
+
+/** 参数名归一化（camelCase / 点号 / 下划线视为等价）；生成器与契约共用 */
+export function normalizeKeyName(name: string): string {
+  return tokenize(name).join('_');
 }
 
 /** 为一个契约参数构建别名集合：契约 key、去 general 前缀的 key、宏名、去模块前缀的宏名 */
@@ -285,37 +399,47 @@ function typeMatches(value: unknown, type: ContractParameterType): boolean {
 }
 
 function checkValue(
-  contract: ModuleContract,
+  moduleName: string,
   parameter: ContractParameter,
   value: unknown,
-  issues: ProjectValidationIssue[]
+  issues: ProjectValidationIssue[],
+  label = parameter.key
 ): void {
   const add = (code: string, message: string): void => {
-    issues.push({ severity: 'error', code, module: contract.module, parameter: parameter.key, message });
+    issues.push({ severity: 'error', code, module: moduleName, parameter: label, message });
   };
 
   if (!typeMatches(value, parameter.type)) {
-    add('E_TYPE', `参数 ${parameter.key} 期望 ${parameter.type}，实际为 ${describe(value)}`);
+    add('E_TYPE', `参数 ${label} 期望 ${parameter.type}，实际为 ${describe(value)}`);
     return;
   }
-  if (parameter.type === 'enum' && Array.isArray(parameter.values) && !parameter.values.includes(value)) {
-    add('E_ENUM', `参数 ${parameter.key} 取值 ${JSON.stringify(value)} 不在允许集合 ${JSON.stringify(parameter.values)}`);
+  if (
+    parameter.type === 'enum' &&
+    Array.isArray(parameter.values) &&
+    !parameter.values.includes(value)
+  ) {
+    add(
+      'E_ENUM',
+      `参数 ${label} 取值 ${JSON.stringify(value)} 不在允许集合 ${JSON.stringify(parameter.values)}`
+    );
     return;
   }
   if (parameter.type === 'array' && parameter.items) {
     const items = value as unknown[];
-    const badIndex = items.findIndex(item => !typeMatches(item, parameter.items as ContractParameterType));
+    const badIndex = items.findIndex(
+      item => !typeMatches(item, parameter.items as ContractParameterType)
+    );
     if (badIndex >= 0) {
-      add('E_ITEMS', `参数 ${parameter.key}[${badIndex}] 期望 ${parameter.items}`);
+      add('E_ITEMS', `参数 ${label}[${badIndex}] 期望 ${parameter.items}`);
     }
   }
   if (parameter.type === 'integer') {
     const numeric = value as number;
     if (parameter.min !== undefined && numeric < parameter.min) {
-      add('E_RANGE', `参数 ${parameter.key} = ${numeric} 小于最小值 ${parameter.min}`);
+      add('E_RANGE', `参数 ${label} = ${numeric} 小于最小值 ${parameter.min}`);
     }
     if (parameter.max !== undefined && numeric > parameter.max) {
-      add('E_RANGE', `参数 ${parameter.key} = ${numeric} 大于最大值 ${parameter.max}`);
+      add('E_RANGE', `参数 ${label} = ${numeric} 大于最大值 ${parameter.max}`);
     }
   }
 }
@@ -324,6 +448,159 @@ function describe(value: unknown): string {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
   return typeof value;
+}
+
+// ---------------------------------------------------------------------------
+// 容器实例解析
+// ---------------------------------------------------------------------------
+
+function buildContainerIndex(container: ContractContainer): ParameterIndex {
+  const byAlias = new Map<string, ContractParameter>();
+  const ambiguous = new Set<string>();
+  for (const parameter of container.parameters) {
+    const aliases = new Set<string>([tokenize(parameter.key).join('.')]);
+    if (parameter.macro) aliases.add(tokenize(parameter.macro).join('.'));
+    for (const alias of aliases) {
+      const existing = byAlias.get(alias);
+      if (existing && existing.key !== parameter.key) {
+        ambiguous.add(alias);
+        continue;
+      }
+      byAlias.set(alias, parameter);
+    }
+  }
+  return { byAlias, ambiguous };
+}
+
+/** 容器实例字段 → 契约容器参数：去掉容器 name/key 前缀后按词元比对 */
+function lookupContainerParameter(
+  container: ContractContainer,
+  index: ParameterIndex,
+  projectName: string
+): ContractParameter | undefined {
+  const raw = tokenize(projectName);
+  const candidates = new Set<string>([raw.join('.')]);
+  for (const prefix of [container.name, container.key]) {
+    const prefixTokens = tokenize(prefix);
+    if (prefixTokens.length === 0 || raw.length <= prefixTokens.length) continue;
+    if (prefixTokens.every((token, position) => raw[position] === token)) {
+      candidates.add(raw.slice(prefixTokens.length).join('.'));
+    }
+  }
+  const hits = new Set<ContractParameter>();
+  for (const candidate of candidates) {
+    if (index.ambiguous.has(candidate)) continue;
+    const hit = index.byAlias.get(candidate);
+    if (hit) hits.add(hit);
+  }
+  return hits.size === 1 ? [...hits][0] : undefined;
+}
+
+/** 工程容器名 → 契约顶层容器（name/key 归一化后等价匹配） */
+function findContractContainer(
+  contract: ModuleContract,
+  projectName: string
+): ContractContainer | undefined {
+  const normalized = normalizeKeyName(projectName);
+  return (contract.containers ?? []).find(
+    container =>
+      normalizeKeyName(container.name) === normalized ||
+      normalizeKeyName(container.key) === normalized
+  );
+}
+
+function resolveContainers(
+  module: ProjectModuleValues,
+  contract: ModuleContract,
+  issues: ProjectValidationIssue[]
+): ResolvedContainer[] {
+  const add = (
+    severity: 'error' | 'warning',
+    code: string,
+    label: string,
+    message: string
+  ): void => {
+    issues.push({ severity, code, module: module.name, parameter: label, message });
+  };
+
+  const resolved: ResolvedContainer[] = [];
+  const provided = new Set<string>();
+
+  for (const projectContainer of module.containers ?? []) {
+    const container = findContractContainer(contract, projectContainer.name);
+    if (!container) {
+      add(
+        'error',
+        'E_CONTAINER_UNKNOWN',
+        projectContainer.name,
+        `工程容器 ${projectContainer.name} 未在契约中声明`
+      );
+      continue;
+    }
+    provided.add(container.name);
+
+    const instances = projectContainer.instances;
+    const { min, max } = parseMultiplicity(container.multiplicity);
+    if (instances.length < min || instances.length > max) {
+      add(
+        'error',
+        'E_CONTAINER_MULTIPLICITY',
+        container.name,
+        `容器 ${container.name} 实例数 ${instances.length} 不满足 multiplicity ${container.multiplicity}`
+      );
+    }
+
+    const index = buildContainerIndex(container);
+    const defaults: Record<string, unknown> = {};
+    for (const parameter of container.parameters) {
+      defaults[parameter.key] = parameter.default;
+    }
+
+    const resolvedInstances = instances.map((instance, instanceIndex) => {
+      const values: Record<string, unknown> = { ...defaults };
+      const unknown: string[] = [];
+      for (const [name, value] of Object.entries(instance)) {
+        const parameter = lookupContainerParameter(container, index, name);
+        if (!parameter) {
+          unknown.push(name);
+          continue;
+        }
+        checkValue(
+          module.name,
+          parameter,
+          value,
+          issues,
+          `${container.name}[${instanceIndex}].${parameter.key}`
+        );
+        values[parameter.key] = value;
+      }
+      if (unknown.length > 0) {
+        add(
+          'warning',
+          'W_CONTAINER_PARAM_UNKNOWN',
+          container.name,
+          `容器 ${container.name}[${instanceIndex}] 的以下参数未映射到契约，已忽略: ${unknown.join(', ')}`
+        );
+      }
+      return values;
+    });
+
+    resolved.push({ contract: container, instances: resolvedInstances });
+  }
+
+  for (const container of contract.containers ?? []) {
+    const { min } = parseMultiplicity(container.multiplicity);
+    if (min > 0 && !provided.has(container.name)) {
+      add(
+        'error',
+        'E_CONTAINER_MISSING',
+        container.name,
+        `契约要求容器 ${container.name} 至少 ${min} 个实例，工程未提供`
+      );
+    }
+  }
+
+  return resolved;
 }
 
 /**
@@ -372,7 +649,7 @@ export function validateProjectAgainstContracts(
         unresolved.push(name);
         continue;
       }
-      checkValue(contract, parameter, value, issues);
+      checkValue(module.name, parameter, value, issues);
       values[parameter.key] = value;
     }
 
@@ -385,7 +662,8 @@ export function validateProjectAgainstContracts(
       });
     }
 
-    resolved.push({ name: module.name, contract, values, unresolved });
+    const containers = resolveContainers(module, contract, issues);
+    resolved.push({ name: module.name, contract, values, unresolved, containers });
   }
 
   const errors = issues.filter(issue => issue.severity === 'error').map(formatIssue);

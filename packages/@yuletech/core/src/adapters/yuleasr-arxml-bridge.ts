@@ -6,14 +6,19 @@
  * 与宏头生成保持一致（见 contract-header.ts）。
  */
 
-import { parseSwcArxml } from '../arxml-import';
-import type { EcucContainerValue, EcucParameterValue } from '../arxml-import/reader';
 import {
   serializeArxmlDocument,
+  type ArxmlExportContainer,
   type ArxmlExportModule,
   type ArxmlExportOptions,
 } from '../arxml-export/serializer';
-import type { ProjectModuleValues, ResolvedModule } from '../contracts/module-contract';
+import { parseSwcArxml } from '../arxml-import';
+import type { EcucContainerValue, EcucParameterValue } from '../arxml-import/reader';
+import type {
+  ProjectContainerValues,
+  ProjectModuleValues,
+  ResolvedModule,
+} from '../contracts/module-contract';
 
 /** ARXML 中参数 SHORT-NAME 不能含 '.'，契约 key 的点分路径转为下划线 */
 export function arxmlParameterName(key: string): string {
@@ -23,6 +28,22 @@ export function arxmlParameterName(key: string): string {
 function arxmlValue(value: unknown): string | number | boolean {
   if (typeof value === 'boolean' || typeof value === 'number') return value;
   return String(value);
+}
+
+/** 契约容器实例 → ECUC 容器值（每实例一个，SHORT-NAME 唯一，DEFINITION-REF 指向容器定义） */
+function exportContainers(module: ResolvedModule): ArxmlExportContainer[] {
+  return module.containers.flatMap(resolved =>
+    resolved.instances.map((instance, index) => ({
+      name: `${resolved.contract.name}_${index}`,
+      definition: resolved.contract.name,
+      parameters: resolved.contract.parameters
+        .filter(parameter => parameter.type !== 'array')
+        .map(parameter => ({
+          name: arxmlParameterName(parameter.key),
+          value: arxmlValue(instance[parameter.key] ?? parameter.default),
+        })),
+    }))
+  );
 }
 
 /**
@@ -42,6 +63,7 @@ export function projectToArxml(
         name: arxmlParameterName(parameter.key),
         value: arxmlValue(module.values[parameter.key] ?? parameter.default),
       })),
+    containers: exportContainers(module),
   }));
   return serializeArxmlDocument(exported, options);
 }
@@ -55,12 +77,16 @@ export function arxmlToProject(content: string, source = '<arxml>'): ProjectModu
   if (project.report.errors.length > 0) {
     throw new Error(`${source}: ARXML 解析失败: ${project.report.errors.join(', ')}`);
   }
-  return project.ecucModules.map(module => ({
-    name: module.name,
-    version: extractVersion(module.definitionRef) ?? undefined,
-    enabled: true,
-    values: flattenEcucModule(module.parameters, module.containers),
-  }));
+  return project.ecucModules.map(module => {
+    const containers = importContainers(module.containers);
+    return {
+      name: module.name,
+      version: extractVersion(module.definitionRef) ?? undefined,
+      enabled: true,
+      values: collectParameters(module.parameters),
+      containers: containers.length > 0 ? containers : undefined,
+    };
+  });
 }
 
 function extractVersion(definitionRef: string): string | null {
@@ -70,23 +96,23 @@ function extractVersion(definitionRef: string): string | null {
   return leading ? leading[1] : null;
 }
 
-function flattenEcucModule(
-  parameters: EcucParameterValue[],
-  containers: EcucContainerValue[]
-): Record<string, unknown> {
+function collectParameters(parameters: EcucParameterValue[]): Record<string, unknown> {
   const values: Record<string, unknown> = {};
-  const collect = (items: EcucParameterValue[]): void => {
-    for (const parameter of items) {
-      values[parameter.name] = parameter.value;
-    }
-  };
-  const walk = (items: EcucContainerValue[]): void => {
-    for (const container of items) {
-      collect(container.parameters);
-      walk(container.containers);
-    }
-  };
-  collect(parameters);
-  walk(containers);
+  for (const parameter of parameters) {
+    values[parameter.name] = parameter.value;
+  }
   return values;
+}
+
+/** 同定义的容器实例归组：DEFINITION-REF 末段为容器定义名 */
+function importContainers(containers: EcucContainerValue[]): ProjectContainerValues[] {
+  const grouped = new Map<string, Array<Record<string, unknown>>>();
+  for (const container of containers) {
+    const segments = container.definitionRef.split('/').filter(Boolean);
+    const name = segments.length > 0 ? segments[segments.length - 1] : container.name;
+    const instances = grouped.get(name) ?? [];
+    instances.push(collectParameters(container.parameters));
+    grouped.set(name, instances);
+  }
+  return [...grouped.entries()].map(([name, instances]) => ({ name, instances }));
 }
