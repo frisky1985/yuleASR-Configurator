@@ -310,3 +310,116 @@ describe('嵌套容器实例', () => {
     expect(source).toContain('.Filtering = STD_ON');
   });
 });
+
+const adcContractRaw = {
+  schemaVersion: '0.1',
+  module: 'Adc',
+  moduleVersion: '1.0.0',
+  arRelease: '4.4.0',
+  variant: 'pre-compile',
+  artifacts: [{ kind: 'header', path: 'config/generated/adc_Cfg.h' }],
+  parameters: [
+    {
+      key: 'general.dev_error_detect',
+      macro: 'ADC_DEV_ERROR_DETECT',
+      type: 'boolean',
+      default: true,
+    },
+  ],
+  containers: [
+    {
+      key: 'adc_group',
+      name: 'AdcGroup',
+      multiplicity: '0..*',
+      parameters: [
+        { key: 'group_id', type: 'integer', default: 0, min: 0, max: 255 },
+        { key: 'hw_unit', type: 'integer', default: 0, min: 0, max: 15 },
+        { key: 'group_notification', type: 'boolean', default: false },
+      ],
+      containers: [
+        {
+          key: 'adc_channel',
+          name: 'AdcChannel',
+          multiplicity: '0..*',
+          parameters: [
+            { key: 'channel_id', type: 'integer', default: 0, min: 0, max: 255 },
+            { key: 'channel_input', type: 'integer', default: 0, min: 0, max: 255 },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+function resolveAdc() {
+  const parsed = parseModuleContract(adcContractRaw, 'Adc.contract.json');
+  expect(parsed.errors).toEqual([]);
+  const modules = parseProjectDocument(
+    {
+      modules: [
+        {
+          name: 'Adc',
+          parameters: [{ name: 'AdcDevErrorDetect', value: true }],
+          containers: [
+            {
+              name: 'AdcGroup',
+              instances: [
+                {
+                  group_id: 1,
+                  hw_unit: 0,
+                  group_notification: true,
+                  children: [
+                    {
+                      name: 'AdcChannel',
+                      instances: [{ channel_id: 3, channel_input: 7 }, { channel_id: 4 }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    'demo.yuleasr.json'
+  );
+  const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
+  expect(validation.errors).toEqual([]);
+  return validation.modules[0];
+}
+
+describe('非桥接模块的通用容器生成', () => {
+  it('容器类型定义使用容器级参数类型', () => {
+    const { schemas } = buildGenerationInputs([resolveAdc()]);
+    const group = schemas.Adc.containers?.[0];
+    expect(group?.parameterDefs).toEqual([
+      { name: 'group_id', type: 'integer', description: undefined },
+      { name: 'hw_unit', type: 'integer', description: undefined },
+      { name: 'group_notification', type: 'boolean', description: undefined },
+    ]);
+  });
+
+  it('生成容器类型、实例数组与嵌套子容器引用', async () => {
+    const { schemas, configs } = buildGenerationInputs([resolveAdc()]);
+    const result = await new EcucCodeGenerator().generate(configs.Adc, schemas.Adc, {
+      outputDir: '.',
+      generateComments: true,
+      deterministic: true,
+      compiler: 'gcc',
+    });
+
+    expect(result.success).toBe(true);
+    const header = result.files.find(file => /Ecuc_Adc_Cfg\.h$/.test(file.path))?.content ?? '';
+    expect(header).toContain('uint32 group_id;');
+    expect(header).toContain('boolean group_notification;');
+    expect(header).toContain('uint32 channel_input;');
+
+    const source = result.files.find(file => /Ecuc_Adc\.c$/.test(file.path))?.content ?? '';
+    expect(source).toContain('AdcGroup_Instance_0');
+    expect(source).toContain('.group_id = ((uint16)1U)');
+    expect(source).toContain('.group_notification = STD_ON');
+    expect(source).toContain('AdcGroup_0_AdcChannel_Instances[2]');
+    expect(source).toContain('.AdcChannels = AdcGroup_0_AdcChannel_Instances');
+    expect(source).toContain('.NumAdcChannels = 2U');
+  });
+});

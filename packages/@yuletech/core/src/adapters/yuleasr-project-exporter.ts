@@ -212,7 +212,7 @@ function selectedParameters(
 
 /**
  * 契约容器 → 生成器容器声明。
- * 容器参数名沿用契约相对 key；生成器按实例 parameters 取值。
+ * 容器参数名沿用契约相对 key，并带上类型（容器级作用域，不依赖模块级参数表）。
  */
 function containerSchemaOf(container: ContractContainer): ContainerSchema {
   const { min, max } = parseMultiplicity(container.multiplicity);
@@ -221,6 +221,11 @@ function containerSchemaOf(container: ContractContainer): ContainerSchema {
     label: container.name,
     description: container.description,
     parameters: container.parameters.map(parameter => parameter.key),
+    parameterDefs: container.parameters.map(parameter => ({
+      name: parameter.key,
+      type: typeOfContractParameter(parameter),
+      description: parameter.description,
+    })),
     children: container.containers?.map(containerSchemaOf),
     multiple: max > 1,
     minInstances: min,

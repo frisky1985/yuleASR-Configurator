@@ -17,7 +17,13 @@
 
 import { normalizeKeyName } from '../contracts/module-contract';
 import { pluginRegistry } from '../plugins/plugin-registry';
-import type { ModuleConfig, ModuleSchema, ContainerConfig, ContainerSchema } from '../types';
+import type {
+  ModuleConfig,
+  ModuleSchema,
+  ContainerConfig,
+  ContainerSchema,
+  ParameterType,
+} from '../types';
 
 import {
   formatCValue,
@@ -54,6 +60,26 @@ function logPluginDelegation(
   const msg = `[ecuc-generator] Delegating generation of "${moduleName}" to plugin generator "${pluginGeneratorName}"`;
   console.info(msg);
   warning.push(`使用插件生成器: ${pluginGeneratorName}`);
+}
+
+/** 容器参数名列表：优先显式参数名，回退容器级参数定义 */
+function containerParameterNames(container: ContainerSchema): string[] {
+  if (container.parameters && container.parameters.length > 0) return container.parameters;
+  return (container.parameterDefs ?? []).map(def => def.name);
+}
+
+/**
+ * 容器参数类型：优先容器级 parameterDefs，回退模块级 schema.parameters。
+ * 契约容器的参数是容器内相对 key，模块级参数表里通常不存在，必须走前者。
+ */
+function containerParameterType(
+  container: ContainerSchema,
+  schema: ModuleSchema,
+  name: string
+): ParameterType | undefined {
+  const def = container.parameterDefs?.find(item => item.name === name);
+  if (def) return def.type;
+  return schema.parameters.find(parameter => parameter.name === name)?.type;
 }
 
 /** 容器实例参数名归一化：camelCase / 点号 / 下划线统一为下划线小写 */
@@ -711,13 +737,10 @@ ${content}
     content += `${pad}typedef struct {\n`;
 
     // 容器内的参数
-    if (container.parameters) {
-      for (const paramName of container.parameters) {
-        const param = schema.parameters.find(p => p.name === paramName);
-        if (param) {
-          const cType = getCType(param.type);
-          content += `${pad}    ${cType} ${paramName};\n`;
-        }
+    for (const paramName of containerParameterNames(container)) {
+      const type = containerParameterType(container, schema, paramName);
+      if (type) {
+        content += `${pad}    ${getCType(type)} ${paramName};\n`;
       }
     }
 
@@ -1263,13 +1286,11 @@ ${content}
       content += `static const ${containerType} ${container.name}_Instance_${i} = {\n`;
 
       // 实例参数
-      if (container.parameters) {
-        for (const paramName of container.parameters) {
-          const param = schema.parameters.find(p => p.name === paramName);
-          const value = instance.parameters[paramName];
-          if (value !== undefined && param) {
-            content += `    .${paramName} = ${formatCValue(value, param.type)},\n`;
-          }
+      for (const paramName of containerParameterNames(container)) {
+        const type = containerParameterType(container, schema, paramName);
+        const value = instance.parameters[paramName];
+        if (value !== undefined && type) {
+          content += `    .${paramName} = ${formatCValue(value, type)},\n`;
         }
       }
 
@@ -1362,11 +1383,11 @@ ${content}
 
         // 内联 struct 定义
         content += `{\n`;
-        for (const paramName of container.parameters || []) {
-          const param = schema.parameters.find(p => p.name === paramName);
+        for (const paramName of containerParameterNames(container)) {
+          const type = containerParameterType(container, schema, paramName);
           const value = instance.parameters[paramName];
-          if (value !== undefined && param) {
-            content += `        .${paramName} = ${formatCValue(value, param.type)},\n`;
+          if (value !== undefined && type) {
+            content += `        .${paramName} = ${formatCValue(value, type)},\n`;
           }
         }
 

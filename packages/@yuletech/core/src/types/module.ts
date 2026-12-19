@@ -48,6 +48,16 @@ export interface ModuleDependency {
 }
 
 /**
+ * 容器内参数定义（容器级作用域，不依赖模块级 schema.parameters）
+ */
+export interface ContainerParameterDef {
+  /** 参数名（契约容器参数的相对 key） */
+  name: string;
+  type: ParameterType;
+  description?: string;
+}
+
+/**
  * 模块容器定义
  * 用于组织模块内的配置参数
  */
@@ -58,8 +68,10 @@ export interface ContainerSchema {
   label: string;
   /** 容器描述 */
   description?: string;
-  /** 容器内的参数 */
+  /** 容器内的参数（模块级参数名，向后兼容） */
   parameters?: string[];
+  /** 容器内参数的类型定义；优先于 parameters 的模块级查找 */
+  parameterDefs?: ContainerParameterDef[];
   /** 嵌套子容器 */
   children?: ContainerSchema[];
   /** 是否可多实例 */
