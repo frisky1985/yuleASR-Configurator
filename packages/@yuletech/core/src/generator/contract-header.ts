@@ -69,7 +69,10 @@ function guardName(fileName: string): string {
 }
 
 function define(macro: string, value: string): string {
-  return `#define ${macro.padEnd(MACRO_COLUMN)}${value}`;
+  // 宏名长度达到或超过对齐列宽时必须显式补一个空格，否则会粘成
+  // `NAME(224U)` 这种函数式宏定义，生成的头文件无法编译。
+  const padded = macro.length >= MACRO_COLUMN ? `${macro} ` : macro.padEnd(MACRO_COLUMN);
+  return `#define ${padded}${value}`;
 }
 
 /**

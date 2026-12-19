@@ -68,4 +68,18 @@ describe('generateContractHeader', () => {
     const { content } = generateContractHeader(contract, { ...values, groups: 2 });
     expect(content).toContain('(2U)');
   });
+
+  it('宏名达到对齐列宽时仍保留分隔空格', () => {
+    // 40 字符 = MACRO_COLUMN，历史上会被 padEnd 吞掉分隔空格，生成
+    // `#define NAME(224U)` 这种不可编译的函数式宏。
+    const macro = 'DOIP_ROUTING_ACTIVATION_CENTRAL_SECURITY';
+    expect(macro).toHaveLength(40);
+    const longContract: ModuleContract = {
+      ...contract,
+      parameters: [{ key: 'activation.central_security', macro, type: 'integer', default: 224 }],
+    };
+    const { content } = generateContractHeader(longContract, { 'activation.central_security': 224 });
+    expect(content).toContain(`#define ${macro} (224U)`);
+    expect(content).not.toContain(`${macro}(224U);`);
+  });
 });
