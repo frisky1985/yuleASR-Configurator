@@ -266,6 +266,44 @@ describe('契约容器', () => {
     expect(result.errors.join('\n')).toContain('E_CONTAINER_MISSING');
   });
 
+  it('工程对象数组按契约容器校验，而不是当作未映射参数', () => {
+    const osLike: ModuleContract = {
+      ...contract,
+      module: 'Os',
+      parameters: [{ key: 'general.dev_error_detect', type: 'boolean', default: true }],
+      containers: [
+        {
+          key: 'tasks',
+          name: 'OsTask',
+          multiplicity: '0..*',
+          parameters: [
+            { key: 'name', type: 'string', default: 'Init' },
+            { key: 'id', type: 'integer', default: 0, min: 0 },
+          ],
+        },
+      ],
+    };
+    const ok = validateProjectAgainstContracts(
+      [
+        {
+          name: 'Os',
+          values: { 'general.dev_error_detect': true, tasks: [{ name: 'Init', id: 0 }] },
+        },
+      ],
+      [osLike]
+    );
+    expect(ok.ok).toBe(true);
+    expect(ok.warnings.join('\n')).not.toContain('W_PARAM_UNKNOWN');
+    expect(ok.modules[0].containers[0].instances).toHaveLength(1);
+
+    const bad = validateProjectAgainstContracts(
+      [{ name: 'Os', values: { tasks: [{ name: 'Init', id: -1 }] } }],
+      [osLike]
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.errors.join('\n')).toContain('E_RANGE');
+  });
+
   it('未声明容器时报错，未知实例字段只告警', () => {
     const unknownContainer = validateProjectAgainstContracts(
       [

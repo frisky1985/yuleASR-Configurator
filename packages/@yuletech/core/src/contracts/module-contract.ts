@@ -548,6 +548,10 @@ function describe(value: unknown): string {
   return typeof value;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 // ---------------------------------------------------------------------------
 // 容器实例解析
 // ---------------------------------------------------------------------------
@@ -849,8 +853,26 @@ export function validateProjectAgainstContracts(
       values[parameter.key] = parameter.default;
     }
 
-    const unresolved: string[] = [];
+    // 工程里以"对象数组"表达的实例表（如 Os.tasks），只要契约声明了同名容器，
+    // 就按容器实例校验，而不是当成未映射参数丢弃。
+    const implicitContainers: ProjectContainerValues[] = [];
+    const flatValues: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(module.values)) {
+      const container = Array.isArray(value)
+        ? findContractContainer(contract.containers ?? [], name)
+        : undefined;
+      if (container && value.every(item => isPlainObject(item))) {
+        implicitContainers.push({
+          name: container.name,
+          instances: value.map(item => ({ values: item as Record<string, unknown> })),
+        });
+        continue;
+      }
+      flatValues[name] = value;
+    }
+
+    const unresolved: string[] = [];
+    for (const [name, value] of Object.entries(flatValues)) {
       const parameter = lookupParameter(contract, index, name);
       if (!parameter) {
         unresolved.push(name);
@@ -872,7 +894,7 @@ export function validateProjectAgainstContracts(
     const containers = resolveContainers(
       module.name,
       contract.containers ?? [],
-      module.containers ?? [],
+      [...(module.containers ?? []), ...implicitContainers],
       issues
     );
     validateReferences(module.name, containers, issues);
