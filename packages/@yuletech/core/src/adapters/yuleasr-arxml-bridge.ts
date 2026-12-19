@@ -73,6 +73,7 @@ function exportContainers(
       return {
         name: pathToShortName(instance.path),
         definition: resolved.contract.name,
+        choice: resolved.contract.choice,
         parameters: resolved.contract.parameters
           .filter(parameter => parameter.type !== 'array')
           .map(parameter => ({

@@ -5,6 +5,7 @@ import {
   validateProjectAgainstContracts,
 } from '../../contracts/module-contract';
 import { EcucCodeGenerator } from '../../generator/ecuc-generator';
+import { projectToArxml } from '../yuleasr-arxml-bridge';
 import {
   buildGenerationInputs,
   configFromContract,
@@ -593,5 +594,185 @@ describe('引用参数与 CHOICE 容器', () => {
     expect(source).not.toContain('Adc_AdcGroup_Instances');
     expect(lcfg).toContain('const Adc_ConfigSetType Adc_ConfigSet');
     expect(lcfg).toContain('AdcGroup_Instances[1]');
+  });
+});
+
+describe('深层容器与 post-build 变体', () => {
+  const spiDeepContract = {
+    schemaVersion: '0.1',
+    module: 'Spi',
+    moduleVersion: '1.0.0',
+    arRelease: '4.4.0',
+    variant: 'link-time',
+    artifacts: [{ kind: 'header', path: 'config/generated/spi_Cfg.h' }],
+    parameters: [
+      {
+        key: 'general.dev_error_detect',
+        macro: 'SPI_DEV_ERROR_DETECT',
+        type: 'boolean',
+        default: true,
+      },
+    ],
+    containers: [
+      {
+        key: 'spi_sequence',
+        name: 'SpiSequence',
+        multiplicity: '0..*',
+        parameters: [{ key: 'sequence_id', type: 'integer', default: 0, min: 0 }],
+        containers: [
+          {
+            key: 'spi_job',
+            name: 'SpiJob',
+            multiplicity: '0..*',
+            parameters: [{ key: 'job_id', type: 'integer', default: 0, min: 0 }],
+            containers: [
+              {
+                key: 'spi_channel_assignment',
+                name: 'SpiChannelAssignment',
+                multiplicity: '0..*',
+                parameters: [{ key: 'assignment_id', type: 'integer', default: 0, min: 0 }],
+                references: [{ key: 'channel', target: 'SpiChannel', multiplicity: '1..1' }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        key: 'spi_channel',
+        name: 'SpiChannel',
+        multiplicity: '0..*',
+        parameters: [
+          { key: 'channel_id', type: 'integer', default: 0, min: 0 },
+          { key: 'baud_rate', type: 'integer', default: 1000000, min: 1 },
+        ],
+      },
+    ],
+  };
+
+  it('三层容器与跨层引用都能生成，被引用容器先定义', async () => {
+    const parsed = parseModuleContract(spiDeepContract, 'Spi.contract.json');
+    expect(parsed.errors).toEqual([]);
+    const modules = parseProjectDocument(
+      {
+        modules: [
+          {
+            name: 'Spi',
+            containers: [
+              {
+                name: 'SpiSequence',
+                instances: [
+                  {
+                    sequence_id: 0,
+                    children: [
+                      {
+                        name: 'SpiJob',
+                        instances: [
+                          {
+                            job_id: 0,
+                            children: [
+                              {
+                                name: 'SpiChannelAssignment',
+                                instances: [{ assignment_id: 0, channel: 'SpiChannel.0' }],
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+              { name: 'SpiChannel', instances: [{ channel_id: 3, baud_rate: 2000000 }] },
+            ],
+          },
+        ],
+      },
+      'deep.yuleasr.json'
+    );
+    const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
+    expect(validation.errors).toEqual([]);
+
+    const { schemas, configs } = buildGenerationInputs(validation.modules);
+    const result = await new EcucCodeGenerator().generate(configs.Spi, schemas.Spi, {
+      outputDir: '.',
+      generateComments: true,
+      deterministic: true,
+      compiler: 'gcc',
+    });
+
+    const header = result.files.find(file => /Ecuc_Spi_Cfg\.h$/.test(file.path))?.content ?? '';
+    expect(header).toContain('Spi_SpiSequence_SpiJob_SpiChannelAssignmentType');
+    expect(header).toContain('const Spi_SpiChannelType* channel;');
+
+    const lcfg = result.files.find(file => /Ecuc_Spi_Lcfg\.c$/.test(file.path))?.content ?? '';
+    expect(lcfg).toContain('SpiSequence_0_SpiJob_0_SpiChannelAssignment_Instances[1]');
+    expect(lcfg).toContain('.channel = &SpiChannel_Instance_0');
+    expect(lcfg.indexOf('SpiChannel_Instance_0 = {')).toBeLessThan(
+      lcfg.indexOf('SpiSequence_0_SpiJob_0_SpiChannelAssignment_Instances')
+    );
+  });
+
+  it('post-build 变体把完整配置集落进 PBcfg 并给出配置集数组', async () => {
+    const parsed = parseModuleContract(
+      { ...adcContractRaw, variant: 'post-build' },
+      'Adc.contract.json'
+    );
+    expect(parsed.errors).toEqual([]);
+    const modules = parseProjectDocument(
+      {
+        modules: [
+          {
+            name: 'Adc',
+            containers: [{ name: 'AdcGroup', instances: [{ group_id: 1, hw_unit: 0 }] }],
+          },
+        ],
+      },
+      'pb.yuleasr.json'
+    );
+    const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
+    expect(validation.errors).toEqual([]);
+
+    const { schemas, configs } = buildGenerationInputs(validation.modules);
+    const result = await new EcucCodeGenerator().generate(configs.Adc, schemas.Adc, {
+      outputDir: '.',
+      generateComments: true,
+      deterministic: true,
+      compiler: 'gcc',
+    });
+
+    const lcfg = result.files.find(file => /Ecuc_Adc_Lcfg\.c$/.test(file.path))?.content ?? '';
+    expect(lcfg).toContain('Post-Build variant');
+    expect(lcfg).not.toContain('Adc_ConfigSetType Adc_ConfigSet =');
+
+    const pbcfg = result.files.find(file => /Ecuc_Adc_PBcfg\.c$/.test(file.path))?.content ?? '';
+    expect(pbcfg).toContain('const Adc_ConfigSetType Adc_ConfigSet =');
+    expect(pbcfg).toContain('const Adc_ConfigSetType Adc_PBcfgConfigSet[1]');
+    expect(pbcfg).toContain('AdcGroup_Instances[1]');
+  });
+
+  it('CHOICE 容器在 ARXML 中用 ECUC-CHOICE-CONTAINER-DEF', () => {
+    const parsed = parseModuleContract(
+      {
+        ...adcContractRaw,
+        containers: [{ ...adcContractRaw.containers[0], choice: true }],
+      },
+      'Adc.contract.json'
+    );
+    const modules = parseProjectDocument(
+      {
+        modules: [
+          {
+            name: 'Adc',
+            containers: [{ name: 'AdcGroup', instances: [{ group_id: 1 }] }],
+          },
+        ],
+      },
+      'choice.yuleasr.json'
+    );
+    const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
+    expect(validation.errors).toEqual([]);
+
+    const arxml = projectToArxml(validation.modules);
+    expect(arxml).toContain('DEST="ECUC-CHOICE-CONTAINER-DEF"');
   });
 });

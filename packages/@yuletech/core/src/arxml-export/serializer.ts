@@ -45,6 +45,8 @@ export interface ArxmlExportContainer {
   name: string;
   /** 容器定义名（DEFINITION-REF 末段）；缺省与 name 相同 */
   definition?: string;
+  /** CHOICE 容器：DEFINITION-REF DEST 用 ECUC-CHOICE-CONTAINER-DEF */
+  choice?: boolean;
   parameters?: ArxmlExportParameter[];
   references?: ArxmlExportReference[];
   subContainers?: ArxmlExportContainer[];
@@ -120,7 +122,7 @@ function serializeContainer(c: ArxmlExportContainer, baseRef: string, indent: st
   const lines = [
     `${indent}<ECUC-CONTAINER-VALUE>`,
     `${indent}  <SHORT-NAME>${xmlEncode(c.name)}</SHORT-NAME>`,
-    `${indent}  <DEFINITION-REF DEST="ECUC-PARAM-CONF-CONTAINER-DEF">${xmlEncode(ref)}</DEFINITION-REF>`,
+    `${indent}  <DEFINITION-REF DEST="${c.choice ? 'ECUC-CHOICE-CONTAINER-DEF' : 'ECUC-PARAM-CONF-CONTAINER-DEF'}">${xmlEncode(ref)}</DEFINITION-REF>`,
   ];
   if (c.parameters && c.parameters.length > 0) {
     lines.push(`${indent}  <PARAMETER-VALUES>`);

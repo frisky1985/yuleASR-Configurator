@@ -263,6 +263,7 @@ export function schemaFromContract(contract: ModuleContract): ModuleSchema {
     name: contract.module,
     label: contract.module,
     layer: inferLayer(contract.module),
+    variant: contract.variant,
     version: contract.moduleVersion,
     description: `${contract.module} 模块配置（来自 ${contract.module}.contract.json）`,
     parameters,

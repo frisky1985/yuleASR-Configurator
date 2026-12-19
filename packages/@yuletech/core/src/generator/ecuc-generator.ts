@@ -1225,11 +1225,18 @@ ${content}
     const visiting = new Set<string>();
     const visited = new Set<string>();
 
+    // 嵌套容器的引用也算顶层依赖：子树里任何容器引用目标，顶层就要排在目标之后
+    const collectTargets = (container: ContainerSchema, out: string[] = []): string[] => {
+      for (const reference of container.references ?? []) out.push(reference.target);
+      for (const child of container.children ?? []) collectTargets(child, out);
+      return out;
+    };
+
     const visit = (container: ContainerSchema): void => {
       if (visited.has(container.name) || visiting.has(container.name)) return;
       visiting.add(container.name);
-      for (const reference of container.references ?? []) {
-        const target = byName.get(reference.target);
+      for (const targetName of collectTargets(container)) {
+        const target = byName.get(targetName);
         if (target && target !== container) visit(target);
       }
       visiting.delete(container.name);
@@ -1471,6 +1478,34 @@ ${content}
           content += dcc;
         }
 
+        // 引用参数：多值引用先落成静态指针数组（内联实例同样适用）
+        let subReferenceInit = '';
+        for (const reference of container.references ?? []) {
+          const value = instance.parameters[reference.name];
+          if (value === undefined) continue;
+          const raw = Array.isArray(value) ? value : [value];
+          const targets = raw
+            .map(item => (typeof item === 'string' ? referenceTargetCName(item) : null))
+            .filter((item): item is string => item !== null);
+          if (targets.length !== raw.length) continue;
+          if (reference.multiple) {
+            const arrayName = `${parentPrefix}_${container.name}_${i}_${reference.name}_Refs`;
+            const targetType =
+              collectContainerTypeNames(schema.containers ?? [], moduleName).get(
+                reference.target
+              ) ?? `${moduleName}_${reference.target}Type`;
+            content += `static const ${targetType}* const ${arrayName}[${targets.length}] = {\n`;
+            for (const target of targets) {
+              content += `    ${target},\n`;
+            }
+            content += `};\n\n`;
+            subReferenceInit += `        .${reference.name} = ${arrayName},\n`;
+            subReferenceInit += `        .Num${capitalize(reference.name)} = ${targets.length}U,\n`;
+          } else {
+            subReferenceInit += `        .${reference.name} = ${targets[0]},\n`;
+          }
+        }
+
         // 内联 struct 定义
         content += `{\n`;
         for (const paramName of containerParameterNames(container)) {
@@ -1496,6 +1531,7 @@ ${content}
           }
         }
 
+        content += subReferenceInit;
         content += `},\n`;
       }
 
@@ -1538,12 +1574,22 @@ ${content}
   private generatePostBuildConfig(
     config: ModuleConfig,
     schema: ModuleSchema,
-    _options: GeneratorOptions
+    options: GeneratorOptions
   ): string {
     const moduleName = config.module;
     // 桥接模块使用 flat 配置，无需 ConfigSetType 的 post-build 配置
     if (this.isBridgeModule(moduleName)) {
       return '/* Post-Build configuration: using flat bridge config (no ConfigSetType) */\n\n';
+    }
+
+    if (schema.variant === 'post-build') {
+      // 完整 post-build 配置集（含容器实例），并给出可选择的配置集数组
+      let pbContent = this.generateConfigData(config, schema, options);
+      pbContent += `/** @brief Post-Build selectable configuration sets */\n`;
+      pbContent += `const ${moduleName}_ConfigSetType ${moduleName}_PBcfgConfigSet[1] = {\n`;
+      pbContent += `    ${moduleName}_ConfigSet,\n`;
+      pbContent += `};\n\n`;
+      return pbContent;
     }
 
     let content = '';
@@ -1581,6 +1627,10 @@ ${content}
     // 桥接模块使用 flat 配置，无需 ConfigSetType 的 link-time 配置
     if (this.isBridgeModule(moduleName)) {
       return '/* Link-Time configuration: using flat bridge config (no ConfigSetType) */\n\n';
+    }
+
+    if (schema.variant === 'post-build') {
+      return `/* Post-Build variant: configuration objects are defined in Ecuc_${moduleName}_PBcfg.c. */\n\n`;
     }
 
     // 容器实例与 ConfigSet 都是 link-time 数据，统一落在本文件

@@ -793,17 +793,16 @@ function validateReferences(
   }
 }
 
-/** 容器实例路径 → 生成的 C 对象地址表达式 */
+/** 容器实例路径 → 生成的 C 对象地址表达式（任意嵌套深度） */
 export function referenceTargetCName(path: string): string | null {
   const segments = path.split('.');
+  if (segments.length < 2 || segments.length % 2 !== 0) return null;
   if (segments.length === 2) {
     return `&${segments[0]}_Instance_${segments[1]}`;
   }
-  if (segments.length === 4) {
-    const [parent, parentIndex, child, childIndex] = segments;
-    return `&${parent}_${parentIndex}_${child}_Instances[${childIndex}]`;
-  }
-  return null;
+  // 子容器实例数组名为完整父链 + 容器名 + `_Instances`
+  const arrayName = `${segments.slice(0, -1).join('_')}_Instances`;
+  return `&${arrayName}[${segments[segments.length - 1]}]`;
 }
 
 /**

@@ -131,6 +131,8 @@ export interface ModuleSchema {
   version: string;
   /** 模块描述 */
   description?: string;
+  /** 配置变体：pre-compile / link-time / post-build（影响配置对象落位文件） */
+  variant?: 'pre-compile' | 'link-time' | 'post-build';
   /** 可配置参数列表 */
   parameters: ModuleParameter[];
   /** 容器定义 */
