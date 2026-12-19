@@ -304,6 +304,43 @@ describe('契约容器', () => {
     expect(bad.errors.join('\n')).toContain('E_RANGE');
   });
 
+  it('容器声明 unique 时，重复实例值报 E_UNIQUE_VIOLATED', () => {
+    const osLike: ModuleContract = {
+      ...contract,
+      module: 'Os',
+      parameters: [{ key: 'general.dev_error_detect', type: 'boolean', default: true }],
+      containers: [
+        {
+          key: 'tasks',
+          name: 'OsTask',
+          multiplicity: '0..*',
+          unique: ['id'],
+          parameters: [
+            { key: 'name', type: 'string', default: 'Init' },
+            { key: 'id', type: 'integer', default: 0, min: 0 },
+          ],
+        },
+      ],
+    };
+    const duplicated = validateProjectAgainstContracts(
+      [
+        {
+          name: 'Os',
+          values: { tasks: [{ name: 'A', id: 1 }, { name: 'B', id: 1 }] },
+        },
+      ],
+      [osLike]
+    );
+    expect(duplicated.ok).toBe(false);
+    expect(duplicated.errors.join('\n')).toContain('E_UNIQUE_VIOLATED');
+
+    const distinct = validateProjectAgainstContracts(
+      [{ name: 'Os', values: { tasks: [{ name: 'A', id: 1 }, { name: 'B', id: 2 }] } }],
+      [osLike]
+    );
+    expect(distinct.ok).toBe(true);
+  });
+
   it('未声明容器时报错，未知实例字段只告警', () => {
     const unknownContainer = validateProjectAgainstContracts(
       [

@@ -61,6 +61,8 @@ export interface ContractContainer {
   multiplicity: string;
   /** CHOICE 容器：容器内参数互斥，实例最多设置一个 */
   choice?: boolean;
+  /** 实例唯一性：同容器内这些参数的值不得重复 */
+  unique?: string[];
   description?: string;
   /** 容器内参数；key 为容器内相对小写路径 */
   parameters: ContractParameter[];
@@ -660,6 +662,11 @@ function resolveContainers(
       (container.references ?? []).map(reference => [normalizeKeyName(reference.key), reference])
     );
 
+    const uniqueKeys = container.unique ?? [];
+    const uniqueSeen = new Map<string, Map<string, string>>(
+      uniqueKeys.map(key => [key, new Map<string, string>()])
+    );
+
     const resolvedInstances: ResolvedContainerInstance[] = instances.map(
       (instance, instanceIndex) => {
         const path = `${qualify(container.name)}.${instanceIndex}`;
@@ -697,6 +704,24 @@ function resolveContainers(
             at,
             `容器 ${at} 是 CHOICE 容器，最多只能设置一个参数，实际设置了 ${providedParams} 个`
           );
+        }
+        for (const uniqueKey of uniqueKeys) {
+          const seen = uniqueSeen.get(uniqueKey);
+          if (!seen) continue;
+          const value = values[uniqueKey];
+          if (value === undefined) continue;
+          const fingerprint = JSON.stringify(value);
+          const previous = seen.get(fingerprint);
+          if (previous !== undefined) {
+            add(
+              'error',
+              'E_UNIQUE_VIOLATED',
+              `${at}.${uniqueKey}`,
+              `容器 ${container.name} 的 ${uniqueKey} 重复：${previous} 与 ${at} 取值相同（${fingerprint}）`
+            );
+            continue;
+          }
+          seen.set(fingerprint, at);
         }
         return {
           path,
