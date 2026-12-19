@@ -42,6 +42,20 @@ export interface ConfigParameter {
   itemType?: 'string' | 'integer' | 'float';
   // For reference type
   referenceTarget?: string;
+  /** 契约标记：该参数属于 PostBuild 可修改项（对应 AUTOSAR VariantPostBuild） */
+  postBuild?: boolean;
+}
+
+/** 容器的引用参数（ECUC-REFERENCE-DEF），指向同模块内其它容器实例 */
+export interface ConfigReference {
+  /** 引用键（契约 key），如 dem_operation_cycle_ref */
+  name: string;
+  /** 目标容器定义名，如 DemOperationCycle */
+  target: string;
+  /** 引用多值（multiplicity 的 max > 1） */
+  multiple?: boolean;
+  /** 工程中的引用值（容器实例路径，如 DemOperationCycle.0） */
+  value?: string;
 }
 
 // Container for grouping parameters
@@ -60,6 +74,10 @@ export interface ConfigContainer {
   condition?: string; // Conditional display expression
   /** 动态容器实例（multiple=true 时使用）。Fix C2: 从 ConfigTree 本地 state 提升到 store，随 ConfigFile 序列化 */
   instances?: ConfigContainerInstance[];
+  /** 契约标记：CHOICE 容器，同一时刻只应配置一个参数/子容器 */
+  choice?: boolean;
+  /** 契约标记：容器的引用参数列表 */
+  references?: ConfigReference[];
 }
 
 /** 动态容器的一个实例（multiple 容器的 index N） */
