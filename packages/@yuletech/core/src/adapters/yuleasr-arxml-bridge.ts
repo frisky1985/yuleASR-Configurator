@@ -33,12 +33,45 @@ function arxmlValue(value: unknown): string | number | boolean {
 }
 
 /** 契约容器实例 → ECUC 容器值（每实例一个，SHORT-NAME 唯一，DEFINITION-REF 指向容器定义） */
-function exportContainers(containers: ResolvedContainer[]): ArxmlExportContainer[] {
+/** 容器实例路径 `A.0.B.1` → ARXML 短名 `A_0_B_1`（容器名不含下划线，可逆） */
+export function pathToShortName(path: string): string {
+  return path.split('.').join('_');
+}
+
+/** ARXML 短名 `A_0_B_1` → 容器实例路径 `A.0.B.1` */
+export function shortNameToPath(shortName: string): string {
+  const segments = shortName.split('_');
+  if (segments.length < 2 || segments.length % 2 !== 0) return shortName;
+  const translated: string[] = [];
+  for (let i = 0; i < segments.length; i += 2) {
+    if (!/^[0-9]+$/.test(segments[i + 1])) return shortName;
+    translated.push(segments[i], segments[i + 1]);
+  }
+  return translated.join('.');
+}
+
+function exportContainers(
+  containers: ResolvedContainer[],
+  moduleName: string,
+  arRelease: string
+): ArxmlExportContainer[] {
+  const baseRef = `/${arRelease}/${moduleName}/${moduleName}`;
   return containers.flatMap(resolved =>
-    resolved.instances.map((instance, index) => {
-      const subContainers = exportContainers(instance.children);
+    resolved.instances.map(instance => {
+      const subContainers = exportContainers(instance.children, moduleName, arRelease);
+      const references = (resolved.contract.references ?? [])
+        .map(reference => {
+          const value = instance.values[reference.key];
+          if (value === undefined) return null;
+          const list = Array.isArray(value) ? value : [value];
+          const values = list
+            .filter((item): item is string => typeof item === 'string')
+            .map(item => `${baseRef}/${pathToShortName(item)}`);
+          return values.length > 0 ? { name: reference.key, values } : null;
+        })
+        .filter((reference): reference is { name: string; values: string[] } => reference !== null);
       return {
-        name: `${resolved.contract.name}_${index}`,
+        name: pathToShortName(instance.path),
         definition: resolved.contract.name,
         parameters: resolved.contract.parameters
           .filter(parameter => parameter.type !== 'array')
@@ -46,6 +79,7 @@ function exportContainers(containers: ResolvedContainer[]): ArxmlExportContainer
             name: arxmlParameterName(parameter.key),
             value: arxmlValue(instance.values[parameter.key] ?? parameter.default),
           })),
+        references: references.length > 0 ? references : undefined,
         subContainers: subContainers.length > 0 ? subContainers : undefined,
       };
     })
@@ -69,7 +103,7 @@ export function projectToArxml(
         name: arxmlParameterName(parameter.key),
         value: arxmlValue(module.values[parameter.key] ?? parameter.default),
       })),
-    containers: exportContainers(module.containers),
+    containers: exportContainers(module.containers, module.name, module.contract.arRelease),
   }));
   return serializeArxmlDocument(exported, options);
 }
@@ -111,15 +145,26 @@ function collectParameters(parameters: EcucParameterValue[]): Record<string, unk
 }
 
 /** 同定义的容器实例归组：DEFINITION-REF 末段为容器定义名，子容器递归 */
-function importContainers(containers: EcucContainerValue[]): ProjectContainerValues[] {
+function importContainers(
+  containers: EcucContainerValue[],
+  parentPath = ''
+): ProjectContainerValues[] {
   const grouped = new Map<string, ProjectContainerInstanceValues[]>();
   for (const container of containers) {
     const segments = container.definitionRef.split('/').filter(Boolean);
     const name = segments.length > 0 ? segments[segments.length - 1] : container.name;
     const instances = grouped.get(name) ?? [];
-    const children = importContainers(container.containers);
+    const path = `${parentPath ? `${parentPath}.` : ''}${name}.${instances.length}`;
+    const children = importContainers(container.containers, path);
+    const values = collectParameters(container.parameters);
+    for (const reference of container.references ?? []) {
+      const translated = reference.values.map(value =>
+        shortNameToPath(value.split('/').pop() ?? '')
+      );
+      values[reference.name] = translated.length > 1 ? translated : translated[0];
+    }
     instances.push({
-      values: collectParameters(container.parameters),
+      values,
       children: children.length > 0 ? children : undefined,
     });
     grouped.set(name, instances);

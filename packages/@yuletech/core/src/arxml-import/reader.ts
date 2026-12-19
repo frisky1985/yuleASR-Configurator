@@ -134,6 +134,14 @@ export interface EcucParameterValue {
   value: string | number | boolean;
 }
 
+/** ECUC 引用值（ECUC-REFERENCE-VALUE） */
+export interface EcucReferenceValue {
+  /** 引用定义短名（DEFINITION-REF 末段） */
+  name: string;
+  /** 目标容器值的 VALUE-REF 列表 */
+  values: string[];
+}
+
 /** ECUC 容器值（可递归嵌套，对应 CONTAINERS / SUB-CONTAINERS） */
 export interface EcucContainerValue {
   /** 容器短名（SHORT-NAME） */
@@ -142,6 +150,8 @@ export interface EcucContainerValue {
   definitionRef: string;
   /** 直接参数值 */
   parameters: EcucParameterValue[];
+  /** 引用值（REFERENCE-VALUES） */
+  references?: EcucReferenceValue[];
   /** 子容器（SUB-CONTAINERS 递归） */
   containers: EcucContainerValue[];
 }
@@ -1684,6 +1694,21 @@ function readEcucContainer(
   const paramsWrapper = firstChild(node, 'PARAMETER-VALUES');
   children.skip('PARAMETER-VALUES');
   if (paramsWrapper) container.parameters = readEcucParameterValues(ctx, paramsWrapper);
+
+  const refsWrapper = firstChild(node, 'REFERENCE-VALUES');
+  children.skip('REFERENCE-VALUES');
+  if (refsWrapper) {
+    container.references = ensureArray<Record<string, unknown>>(
+      refsWrapper['ECUC-REFERENCE-VALUE']
+    ).map(reference => {
+      const refChildren = reference as Record<string, unknown>;
+      const refName = (getTextContent(refChildren, 'DEFINITION-REF') ?? '').split('/').pop() ?? '';
+      const values = ensureArray<unknown>(refChildren['VALUE-REF'])
+        .map(valueRef => getNodeText(valueRef) ?? '')
+        .filter(value => value.length > 0);
+      return { name: refName, values };
+    });
+  }
 
   const subWrapper = firstChild(node, 'SUB-CONTAINERS');
   children.skip('SUB-CONTAINERS');

@@ -226,6 +226,12 @@ function containerSchemaOf(container: ContractContainer): ContainerSchema {
       type: typeOfContractParameter(parameter),
       description: parameter.description,
     })),
+    references: container.references?.map(reference => ({
+      name: reference.key,
+      target: reference.target,
+      multiple: parseMultiplicity(reference.multiplicity).max > 1,
+    })),
+    xChoiceContainer: container.choice,
     children: container.containers?.map(containerSchemaOf),
     multiple: max > 1,
     minInstances: min,

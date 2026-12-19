@@ -47,6 +47,16 @@ export interface ModuleDependency {
   };
 }
 
+/** 容器引用定义（ECUC-REFERENCE-DEF） */
+export interface ContainerReferenceDef {
+  /** 引用成员名（契约引用 key） */
+  name: string;
+  /** 目标容器定义名 */
+  target: string;
+  /** 是否多值引用 */
+  multiple?: boolean;
+}
+
 /**
  * 容器内参数定义（容器级作用域，不依赖模块级 schema.parameters）
  */
@@ -72,6 +82,8 @@ export interface ContainerSchema {
   parameters?: string[];
   /** 容器内参数的类型定义；优先于 parameters 的模块级查找 */
   parameterDefs?: ContainerParameterDef[];
+  /** 容器引用参数 */
+  references?: ContainerReferenceDef[];
   /** 嵌套子容器 */
   children?: ContainerSchema[];
   /** 是否可多实例 */

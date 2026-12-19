@@ -31,6 +31,14 @@ export interface ArxmlExportParameter {
   value: string | number | boolean;
 }
 
+/** 导出引用值（REFERENCE-VALUES） */
+export interface ArxmlExportReference {
+  /** 引用定义短名 */
+  name: string;
+  /** 目标容器值的绝对引用路径 */
+  values: string[];
+}
+
 /** 导出容器（可递归嵌套） */
 export interface ArxmlExportContainer {
   /** 实例短名（SHORT-NAME，同一定义多实例时必须唯一） */
@@ -38,6 +46,7 @@ export interface ArxmlExportContainer {
   /** 容器定义名（DEFINITION-REF 末段）；缺省与 name 相同 */
   definition?: string;
   parameters?: ArxmlExportParameter[];
+  references?: ArxmlExportReference[];
   subContainers?: ArxmlExportContainer[];
   multiple?: boolean;
 }
@@ -117,6 +126,22 @@ function serializeContainer(c: ArxmlExportContainer, baseRef: string, indent: st
     lines.push(`${indent}  <PARAMETER-VALUES>`);
     for (const p of c.parameters) lines.push(serializeParam(p, `${indent}    `));
     lines.push(`${indent}  </PARAMETER-VALUES>`);
+  }
+  if (c.references && c.references.length > 0) {
+    lines.push(`${indent}  <REFERENCE-VALUES>`);
+    for (const reference of c.references) {
+      lines.push(`${indent}    <ECUC-REFERENCE-VALUE>`);
+      lines.push(
+        `${indent}      <DEFINITION-REF DEST="ECUC-REFERENCE-DEF">${xmlEncode(`${ref}/${reference.name}`)}</DEFINITION-REF>`
+      );
+      for (const value of reference.values) {
+        lines.push(
+          `${indent}      <VALUE-REF DEST="ECUC-CONTAINER-VALUE">${xmlEncode(value)}</VALUE-REF>`
+        );
+      }
+      lines.push(`${indent}    </ECUC-REFERENCE-VALUE>`);
+    }
+    lines.push(`${indent}  </REFERENCE-VALUES>`);
   }
   if (c.subContainers && c.subContainers.length > 0) {
     lines.push(`${indent}  <SUB-CONTAINERS>`);

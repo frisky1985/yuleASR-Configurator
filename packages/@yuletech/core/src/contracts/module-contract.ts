@@ -10,7 +10,7 @@
 
 export const CONTRACT_SCHEMA_VERSION = '0.1';
 
-export type ContractVariant = 'pre-compile' | 'link-time';
+export type ContractVariant = 'pre-compile' | 'link-time' | 'post-build';
 export type ContractParameterType = 'boolean' | 'integer' | 'string' | 'enum' | 'array';
 
 export interface ContractParameter {
@@ -33,6 +33,20 @@ export interface ContractArtifact {
 }
 
 /**
+ * ECUC 引用参数（ECUC-REFERENCE-DEF）：指向同模块内其它容器实例。
+ * 工程值语法为容器实例路径，如 `AdcGroup.0.AdcChannel.1`。
+ */
+export interface ContractReference {
+  /** 工程配置中的引用键，如 adc_group_definition */
+  key: string;
+  /** 目标容器定义名，如 AdcChannel */
+  target: string;
+  /** 引用数量约束：0..* / 0..n / m..n / n */
+  multiplicity: string;
+  description?: string;
+}
+
+/**
  * ECUC 容器（对应 AUTOSAR ECUC-PARAM-CONF-CONTAINER-DEF）。
  * 容器不产生实例宏，只进 ECUC 配置对象与 ARXML。
  */
@@ -43,9 +57,13 @@ export interface ContractContainer {
   name: string;
   /** 实例数量约束：0..* / 0..n / m..n / n */
   multiplicity: string;
+  /** CHOICE 容器：容器内参数互斥，实例最多设置一个 */
+  choice?: boolean;
   description?: string;
   /** 容器内参数；key 为容器内相对小写路径 */
   parameters: ContractParameter[];
+  /** 引用参数（指向其它容器实例） */
+  references?: ContractReference[];
   /** 子容器（SUB-CONTAINERS） */
   containers?: ContractContainer[];
 }
@@ -98,7 +116,9 @@ export interface ProjectValidationIssue {
 
 /** 已解析的容器实例：参数已回填契约默认值，子容器递归解析 */
 export interface ResolvedContainerInstance {
-  /** 键为契约容器参数 key */
+  /** 实例路径，如 `AdcGroup.0.AdcChannel.1`；引用参数按此路径书写 */
+  path: string;
+  /** 键为契约容器参数 / 引用参数的 key */
   values: Record<string, unknown>;
   children: ResolvedContainer[];
 }
@@ -127,7 +147,7 @@ export interface ProjectValidationResult {
   modules: ResolvedModule[];
 }
 
-const VARIANT_VALUES: ContractVariant[] = ['pre-compile', 'link-time'];
+const VARIANT_VALUES: ContractVariant[] = ['pre-compile', 'link-time', 'post-build'];
 const PARAM_TYPES: ContractParameterType[] = ['boolean', 'integer', 'string', 'enum', 'array'];
 
 const MODULE_NAME_RE = /^[A-Z][A-Za-z0-9]*$/;
@@ -211,6 +231,7 @@ export function parseModuleContract(
     validateParameterList(fail, value.parameters, 'parameters');
   }
   validateContainers(fail, value.containers, 'containers');
+  validateReferenceTargets(fail, value.containers);
 
   if (errors.length > 0) {
     return { contract: null, errors };
@@ -296,6 +317,33 @@ function validateContainers(fail: ContractFail, list: unknown, field: string): v
     if (typeof item.multiplicity !== 'string' || !MULTIPLICITY_RE.test(item.multiplicity)) {
       fail(`${at}.multiplicity 必须为 0..* / 0..n / m..n / n`);
     }
+    if (item.choice !== undefined && typeof item.choice !== 'boolean') {
+      fail(`${at}.choice 必须是布尔值`);
+    }
+    if (item.references !== undefined) {
+      if (!Array.isArray(item.references) || item.references.length === 0) {
+        fail(`${at}.references 必须是非空数组`);
+      } else {
+        const refKeys = new Set<string>();
+        item.references.forEach((reference, refIndex) => {
+          const ref = reference as Record<string, unknown>;
+          const refAt = `${at}.references[${refIndex}]`;
+          if (typeof ref.key !== 'string' || !CONTAINER_KEY_RE.test(ref.key)) {
+            fail(`${refAt}.key 缺失或不是小写标识符`);
+          } else if (refKeys.has(ref.key)) {
+            fail(`${refAt}.key 重复: ${ref.key}`);
+          } else {
+            refKeys.add(ref.key);
+          }
+          if (typeof ref.target !== 'string' || !MODULE_NAME_RE.test(ref.target)) {
+            fail(`${refAt}.target 缺失或不是容器定义名`);
+          }
+          if (typeof ref.multiplicity !== 'string' || !MULTIPLICITY_RE.test(ref.multiplicity)) {
+            fail(`${refAt}.multiplicity 必须为 0..* / 0..n / m..n / n`);
+          }
+        });
+      }
+    }
     if (!Array.isArray(item.parameters) || item.parameters.length === 0) {
       fail(`${at}.parameters 至少需要一个参数`);
     } else {
@@ -303,6 +351,37 @@ function validateContainers(fail: ContractFail, list: unknown, field: string): v
     }
     validateContainers(fail, item.containers, `${at}.containers`);
   });
+}
+
+/** 引用参数的 target 必须指向本模块内已声明的容器 */
+function validateReferenceTargets(fail: ContractFail, list: unknown): void {
+  const names = new Set<string>();
+  const targets: Array<{ at: string; target: string }> = [];
+
+  const walk = (containers: unknown, path: string): void => {
+    if (!Array.isArray(containers)) return;
+    containers.forEach((container, index) => {
+      const item = container as Record<string, unknown>;
+      const at = `${path}[${index}]`;
+      if (typeof item.name === 'string') names.add(item.name);
+      if (Array.isArray(item.references)) {
+        item.references.forEach((reference, refIndex) => {
+          const ref = reference as Record<string, unknown>;
+          if (typeof ref.target === 'string') {
+            targets.push({ at: `${at}.references[${refIndex}]`, target: ref.target });
+          }
+        });
+      }
+      walk(item.containers, `${at}.containers`);
+    });
+  };
+
+  walk(list, 'containers');
+  for (const target of targets) {
+    if (!names.has(target.target)) {
+      fail(`${target.at}.target 引用了未声明的容器 ${target.target}`);
+    }
+  }
 }
 
 /** 解析 multiplicity：`0..*` / `0..8` / `1..4` / `3` → { min, max }（`*` 为 Infinity） */
@@ -568,19 +647,31 @@ function resolveContainers(
       defaults[parameter.key] = parameter.default;
     }
 
+    const referenceIndex = new Map(
+      (container.references ?? []).map(reference => [normalizeKeyName(reference.key), reference])
+    );
+
     const resolvedInstances: ResolvedContainerInstance[] = instances.map(
       (instance, instanceIndex) => {
-        const at = `${qualify(container.name)}[${instanceIndex}]`;
+        const path = `${qualify(container.name)}.${instanceIndex}`;
+        const at = path;
         const values: Record<string, unknown> = { ...defaults };
         const unknown: string[] = [];
+        let providedParams = 0;
         for (const [name, value] of Object.entries(instance.values)) {
           const parameter = lookupContainerParameter(container, index, name);
-          if (!parameter) {
-            unknown.push(name);
+          if (parameter) {
+            checkValue(moduleName, parameter, value, issues, `${at}.${parameter.key}`);
+            values[parameter.key] = value;
+            providedParams += 1;
             continue;
           }
-          checkValue(moduleName, parameter, value, issues, `${at}.${parameter.key}`);
-          values[parameter.key] = value;
+          const reference = referenceIndex.get(normalizeKeyName(name));
+          if (reference) {
+            values[reference.key] = value;
+            continue;
+          }
+          unknown.push(name);
         }
         if (unknown.length > 0) {
           add(
@@ -590,7 +681,16 @@ function resolveContainers(
             `容器 ${at} 的以下参数未映射到契约，已忽略: ${unknown.join(', ')}`
           );
         }
+        if (container.choice && providedParams > 1) {
+          add(
+            'error',
+            'E_CHOICE_MULTIPLE',
+            at,
+            `容器 ${at} 是 CHOICE 容器，最多只能设置一个参数，实际设置了 ${providedParams} 个`
+          );
+        }
         return {
+          path,
           values,
           children: resolveContainers(
             moduleName,
@@ -619,6 +719,91 @@ function resolveContainers(
   }
 
   return resolved;
+}
+
+/** 收集容器实例路径 → 容器名，用于引用目标校验 */
+function validateReferences(
+  moduleName: string,
+  containers: ResolvedContainer[],
+  issues: ProjectValidationIssue[]
+): void {
+  const targets = new Map<string, string>();
+  const pending: Array<{ at: string; reference: ContractReference; value: unknown }> = [];
+
+  const walk = (list: ResolvedContainer[]): void => {
+    for (const resolved of list) {
+      for (const instance of resolved.instances) {
+        targets.set(instance.path, resolved.contract.name);
+        for (const reference of resolved.contract.references ?? []) {
+          const value = instance.values[reference.key];
+          if (value !== undefined) {
+            pending.push({ at: `${instance.path}.${reference.key}`, reference, value });
+          }
+        }
+        walk(instance.children);
+      }
+    }
+  };
+  walk(containers);
+
+  for (const item of pending) {
+    const values = Array.isArray(item.value) ? item.value : [item.value];
+    const { min, max } = parseMultiplicity(item.reference.multiplicity);
+    if (values.length < min || values.length > max) {
+      issues.push({
+        severity: 'error',
+        code: 'E_REFERENCE_MULTIPLICITY',
+        module: moduleName,
+        parameter: item.at,
+        message: `引用 ${item.at} 的数量 ${values.length} 不满足 multiplicity ${item.reference.multiplicity}`,
+      });
+    }
+    for (const value of values) {
+      if (typeof value !== 'string') {
+        issues.push({
+          severity: 'error',
+          code: 'E_REFERENCE_TYPE',
+          module: moduleName,
+          parameter: item.at,
+          message: `引用 ${item.at} 的值必须是实例路径字符串，实际为 ${describe(value)}`,
+        });
+        continue;
+      }
+      const targetName = targets.get(value);
+      if (!targetName) {
+        issues.push({
+          severity: 'error',
+          code: 'E_REFERENCE_UNKNOWN',
+          module: moduleName,
+          parameter: item.at,
+          message: `引用 ${item.at} 指向不存在的实例路径 ${value}（应形如 AdcGroup.0.AdcChannel.1）`,
+        });
+        continue;
+      }
+      if (targetName !== item.reference.target) {
+        issues.push({
+          severity: 'error',
+          code: 'E_REFERENCE_TARGET',
+          module: moduleName,
+          parameter: item.at,
+          message: `引用 ${item.at} 目标为 ${targetName}，契约要求 ${item.reference.target}`,
+        });
+      }
+    }
+  }
+}
+
+/** 容器实例路径 → 生成的 C 对象地址表达式 */
+export function referenceTargetCName(path: string): string | null {
+  const segments = path.split('.');
+  if (segments.length === 2) {
+    return `&${segments[0]}_Instance_${segments[1]}`;
+  }
+  if (segments.length === 4) {
+    const [parent, parentIndex, child, childIndex] = segments;
+    return `&${parent}_${parentIndex}_${child}_Instances[${childIndex}]`;
+  }
+  return null;
 }
 
 /**
@@ -686,6 +871,7 @@ export function validateProjectAgainstContracts(
       module.containers ?? [],
       issues
     );
+    validateReferences(module.name, containers, issues);
     resolved.push({ name: module.name, contract, values, unresolved, containers });
   }
 

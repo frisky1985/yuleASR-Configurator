@@ -185,7 +185,7 @@ describe('容器实例 ARXML 往返', () => {
 
     const arxml = projectToArxml([resolvedCan]);
     expect(arxml).toContain('<SUB-CONTAINERS>');
-    expect(arxml).toContain('<SHORT-NAME>BaudrateConfig_0</SHORT-NAME>');
+    expect(arxml).toContain('<SHORT-NAME>CanController_0_BaudrateConfig_0</SHORT-NAME>');
 
     const modules = arxmlToProject(arxml, 'can.arxml');
     const controller = modules[0].containers?.[0].instances[0];
@@ -199,5 +199,46 @@ describe('容器实例 ARXML 往返', () => {
     expect(
       validation.modules[0].containers[0].instances[0].children[0].instances[0].values
     ).toEqual({ baud_rate: 250000 });
+  });
+});
+
+describe('引用值 ARXML 往返', () => {
+  const contract = {
+    ...portContract,
+    containers: [
+      {
+        ...portContract.containers![0],
+        references: [{ key: 'linked_pin', target: 'PortPin', multiplicity: '0..*' }],
+      },
+    ],
+  };
+
+  it('导出 REFERENCE-VALUES 并可还原为实例路径', () => {
+    const resolved = validateProjectAgainstContracts(
+      [
+        {
+          name: 'Port',
+          values: {},
+          containers: [
+            {
+              name: 'PortPin',
+              instances: [
+                { values: { pin_id: 1 } },
+                { values: { pin_id: 2, linked_pin: ['PortPin.0'] } },
+              ],
+            },
+          ],
+        },
+      ],
+      [contract]
+    ).modules[0];
+
+    const arxml = projectToArxml([resolved]);
+    expect(arxml).toContain('<REFERENCE-VALUES>');
+    expect(arxml).toContain('/4.4.0/Port/Port/PortPin_0');
+
+    const modules = arxmlToProject(arxml, 'port.arxml');
+    expect(modules[0].containers?.[0].instances[1].values.linked_pin).toBe('PortPin.0');
+    expect(validateProjectAgainstContracts(modules, [contract]).ok).toBe(true);
   });
 });

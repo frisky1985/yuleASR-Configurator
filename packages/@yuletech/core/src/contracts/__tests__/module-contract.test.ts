@@ -199,6 +199,7 @@ describe('契约容器', () => {
     expect(result.ok).toBe(true);
     expect(result.modules[0].containers[0].instances).toEqual([
       {
+        path: 'PortPin.0',
         values: { pin_id: 3, pin_direction: 'PORT_PIN_IN', direction_changeable: false },
         children: [],
       },

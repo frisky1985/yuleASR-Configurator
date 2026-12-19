@@ -274,7 +274,7 @@ describe('嵌套容器实例', () => {
     );
     const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
     expect(validation.ok).toBe(false);
-    expect(validation.errors.join('\n')).toContain('CanController[0].BaudrateConfig');
+    expect(validation.errors.join('\n')).toContain('CanController.0.BaudrateConfig');
     expect(validation.errors.join('\n')).toContain('E_CONTAINER_MISSING');
   });
 
@@ -414,12 +414,184 @@ describe('非桥接模块的通用容器生成', () => {
     expect(header).toContain('boolean group_notification;');
     expect(header).toContain('uint32 channel_input;');
 
-    const source = result.files.find(file => /Ecuc_Adc\.c$/.test(file.path))?.content ?? '';
+    const source = result.files.find(file => /Ecuc_Adc_Lcfg\.c$/.test(file.path))?.content ?? '';
     expect(source).toContain('AdcGroup_Instance_0');
     expect(source).toContain('.group_id = ((uint16)1U)');
     expect(source).toContain('.group_notification = STD_ON');
     expect(source).toContain('AdcGroup_0_AdcChannel_Instances[2]');
     expect(source).toContain('.AdcChannels = AdcGroup_0_AdcChannel_Instances');
     expect(source).toContain('.NumAdcChannels = 2U');
+  });
+});
+
+describe('引用参数与 CHOICE 容器', () => {
+  const adcWithReference = {
+    ...adcContractRaw,
+    containers: [
+      {
+        ...adcContractRaw.containers[0],
+        references: [{ key: 'adc_group_definition', target: 'AdcChannel', multiplicity: '1..*' }],
+      },
+    ],
+  };
+
+  function resolveWith(values: Record<string, unknown>) {
+    const parsed = parseModuleContract(adcWithReference, 'Adc.contract.json');
+    expect(parsed.errors).toEqual([]);
+    const modules = parseProjectDocument(
+      {
+        modules: [
+          {
+            name: 'Adc',
+            containers: [
+              {
+                name: 'AdcGroup',
+                instances: [
+                  {
+                    group_id: 0,
+                    children: [
+                      {
+                        name: 'AdcChannel',
+                        instances: [{ channel_id: 0 }, { channel_id: 1 }],
+                      },
+                    ],
+                    ...values,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      'ref.yuleasr.json'
+    );
+    return validateProjectAgainstContracts(modules, [parsed.contract!]);
+  }
+
+  it('引用值按实例路径校验并生成指针数组', async () => {
+    const validation = resolveWith({
+      adc_group_definition: ['AdcGroup.0.AdcChannel.0', 'AdcGroup.0.AdcChannel.1'],
+    });
+    expect(validation.errors).toEqual([]);
+
+    const { schemas, configs } = buildGenerationInputs(validation.modules);
+    expect(schemas.Adc.containers?.[0].references).toEqual([
+      { name: 'adc_group_definition', target: 'AdcChannel', multiple: true },
+    ]);
+
+    const result = await new EcucCodeGenerator().generate(configs.Adc, schemas.Adc, {
+      outputDir: '.',
+      generateComments: true,
+      deterministic: true,
+      compiler: 'gcc',
+    });
+    const header = result.files.find(file => /Ecuc_Adc_Cfg\.h$/.test(file.path))?.content ?? '';
+    expect(header).toContain('const Adc_AdcGroup_AdcChannelType* adc_group_definition;');
+    expect(header).toContain('uint16 NumAdcGroupDefinition;');
+
+    const lcfg = result.files.find(file => /Ecuc_Adc_Lcfg\.c$/.test(file.path))?.content ?? '';
+    expect(lcfg).toContain('AdcGroup_0_adc_group_definition_Refs[2]');
+    expect(lcfg).toContain('&AdcGroup_0_AdcChannel_Instances[0]');
+    expect(lcfg).toContain('.NumAdcGroupDefinition = 2U');
+  });
+
+  it('引用不存在的实例路径时报错', () => {
+    const validation = resolveWith({ adc_group_definition: ['AdcGroup.0.AdcChannel.9'] });
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.join('\n')).toContain('E_REFERENCE_UNKNOWN');
+  });
+
+  it('引用到错误的目标容器时报错', () => {
+    const parsed = parseModuleContract(
+      {
+        ...adcContractRaw,
+        containers: [
+          {
+            ...adcContractRaw.containers[0],
+            references: [
+              { key: 'adc_group_definition', target: 'AdcHWUnit', multiplicity: '0..*' },
+            ],
+          },
+          {
+            key: 'adc_hw_unit',
+            name: 'AdcHWUnit',
+            multiplicity: '0..*',
+            parameters: [{ key: 'hw_unit_id', type: 'integer', default: 0 }],
+          },
+        ],
+      },
+      'Adc.contract.json'
+    );
+    expect(parsed.errors).toEqual([]);
+
+    const modules = parseProjectDocument(
+      {
+        modules: [
+          {
+            name: 'Adc',
+            containers: [
+              {
+                name: 'AdcGroup',
+                instances: [
+                  {
+                    adc_group_definition: ['AdcGroup.0.AdcChannel.0'],
+                    children: [{ name: 'AdcChannel', instances: [{ channel_id: 0 }] }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      'ref.yuleasr.json'
+    );
+    const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.join('\n')).toContain('E_REFERENCE_TARGET');
+  });
+
+  it('CHOICE 容器同时设置多个参数时报错', () => {
+    const parsed = parseModuleContract(
+      {
+        ...adcContractRaw,
+        containers: [
+          {
+            ...adcContractRaw.containers[0],
+            choice: true,
+          },
+        ],
+      },
+      'Adc.contract.json'
+    );
+    const modules = parseProjectDocument(
+      {
+        modules: [
+          {
+            name: 'Adc',
+            containers: [{ name: 'AdcGroup', instances: [{ group_id: 0, hw_unit: 1 }] }],
+          },
+        ],
+      },
+      'choice.yuleasr.json'
+    );
+    const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.join('\n')).toContain('E_CHOICE_MULTIPLE');
+  });
+
+  it('配置对象落在 Lcfg，Ecuc_<Module>.c 只保留模块骨架', async () => {
+    const { schemas, configs } = buildGenerationInputs([resolveAdc()]);
+    const result = await new EcucCodeGenerator().generate(configs.Adc, schemas.Adc, {
+      outputDir: '.',
+      generateComments: true,
+      deterministic: true,
+      compiler: 'gcc',
+    });
+    const source = result.files.find(file => /Ecuc_Adc\.c$/.test(file.path))?.content ?? '';
+    const lcfg = result.files.find(file => /Ecuc_Adc_Lcfg\.c$/.test(file.path))?.content ?? '';
+    expect(source).toContain('link-time variant');
+    expect(source).not.toContain('Adc_AdcGroup_Instances');
+    expect(lcfg).toContain('const Adc_ConfigSetType Adc_ConfigSet');
+    expect(lcfg).toContain('AdcGroup_Instances[1]');
   });
 });

@@ -15,7 +15,7 @@
  * @brief   AUTOSAR ECUC Configuration Code Generator
  */
 
-import { normalizeKeyName } from '../contracts/module-contract';
+import { normalizeKeyName, referenceTargetCName } from '../contracts/module-contract';
 import { pluginRegistry } from '../plugins/plugin-registry';
 import type {
   ModuleConfig,
@@ -60,6 +60,30 @@ function logPluginDelegation(
   const msg = `[ecuc-generator] Delegating generation of "${moduleName}" to plugin generator "${pluginGeneratorName}"`;
   console.info(msg);
   warning.push(`使用插件生成器: ${pluginGeneratorName}`);
+}
+
+/** snake_case → PascalCase（用于 NumXxx 计数成员） */
+function capitalize(name: string): string {
+  return name
+    .split('_')
+    .filter(part => part.length > 0)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('');
+}
+
+/** 收集容器定义名 → 生成的 C 类型名（含父容器链前缀） */
+function collectContainerTypeNames(
+  containers: ContainerSchema[],
+  moduleName: string,
+  parentQualifier = '',
+  out = new Map<string, string>()
+): Map<string, string> {
+  for (const container of containers) {
+    const qualifier = parentQualifier ? `${parentQualifier}_${container.name}` : container.name;
+    out.set(container.name, `${moduleName}_${qualifier}Type`);
+    collectContainerTypeNames(container.children ?? [], moduleName, qualifier, out);
+  }
+  return out;
 }
 
 /** 容器参数名列表：优先显式参数名，回退容器级参数定义 */
@@ -435,7 +459,8 @@ export class EcucCodeGenerator implements CodeGenerator {
       const bridgeContent = this.generateYuleASRBridgeDef(config, schema, options);
       content += this.wrapMemMapSection(moduleName, 'CONST_UNSPECIFIED', bridgeContent);
     } else {
-      content += this.generateConfigData(config, schema, options);
+      // AUTOSAR 变体落位：配置对象属于 link-time 数据，放到 Ecuc_<Module>_Lcfg.c
+      content += `/* Configuration objects are defined in Ecuc_${moduleName}_Lcfg.c (link-time variant). */\n\n`;
     }
 
     // 生成常量定义
@@ -751,6 +776,16 @@ ${content}
         const childType = `${moduleName}_${childQualifier}_${child.name}Type`;
         content += `${pad}    const ${childType}* ${child.name}s;\n`;
         content += `${pad}    uint8 Num${child.name}s;\n`;
+      }
+    }
+
+    // 引用成员（ECUC-REFERENCE-DEF，指向其它容器实例）
+    const typeNames = collectContainerTypeNames(schema.containers ?? [], moduleName);
+    for (const reference of container.references ?? []) {
+      const targetType = typeNames.get(reference.target) ?? `${moduleName}_${reference.target}Type`;
+      content += `${pad}    const ${targetType}* ${reference.name};\n`;
+      if (reference.multiple) {
+        content += `${pad}    uint16 Num${capitalize(reference.name)};\n`;
       }
     }
 
@@ -1180,6 +1215,33 @@ ${content}
   }
 
   /**
+   * 按引用依赖对容器排序（被引用容器先定义）
+   * @details 生成的实例初始化会取目标实例地址，C 要求目标先声明。
+   *          出现环时保持发现顺序（校验阶段已保证引用目标存在）。
+   */
+  private orderContainersByReference(containers: ContainerSchema[]): ContainerSchema[] {
+    const byName = new Map(containers.map(container => [container.name, container]));
+    const ordered: ContainerSchema[] = [];
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+
+    const visit = (container: ContainerSchema): void => {
+      if (visited.has(container.name) || visiting.has(container.name)) return;
+      visiting.add(container.name);
+      for (const reference of container.references ?? []) {
+        const target = byName.get(reference.target);
+        if (target && target !== container) visit(target);
+      }
+      visiting.delete(container.name);
+      visited.add(container.name);
+      ordered.push(container);
+    };
+
+    for (const container of containers) visit(container);
+    return ordered;
+  }
+
+  /**
    * 生成配置数据（用 MemMap.h 段标记包裹 const 数据定义）
    * @brief Generates AUTOSAR 4.4 compliant configuration data with MemMap sections
    */
@@ -1194,9 +1256,9 @@ ${content}
     // 收集所有 const 数据定义到一个块中，统一包裹 MemMap.h 段标记
     let dataBlock = '';
 
-    // 生成容器实例数据（递归支持子容器）
+    // 生成容器实例数据（递归支持子容器；按引用依赖排序，被引用者先定义）
     if (schema.containers && config.containers) {
-      for (const container of schema.containers) {
+      for (const container of this.orderContainersByReference(schema.containers)) {
         const instances = config.containers[container.name] || [];
         if (instances.length === 0) continue;
 
@@ -1227,7 +1289,7 @@ ${content}
 
     // 容器指针引用（指向外部实例数组）
     if (schema.containers && config.containers) {
-      for (const container of schema.containers) {
+      for (const container of this.orderContainersByReference(schema.containers)) {
         const instances = config.containers[container.name] || [];
         if (instances.length > 0) {
           dataBlock += `    .${container.name} = ${container.name}_Instances,\n`;
@@ -1279,6 +1341,33 @@ ${content}
         }
       }
 
+      // 引用参数：多值引用先落成静态指针数组，再被父实例引用
+      let referenceInit = '';
+      for (const reference of container.references ?? []) {
+        const value = instance.parameters[reference.name];
+        if (value === undefined) continue;
+        const raw = Array.isArray(value) ? value : [value];
+        const targets = raw
+          .map(item => (typeof item === 'string' ? referenceTargetCName(item) : null))
+          .filter((item): item is string => item !== null);
+        if (targets.length !== raw.length) continue;
+        if (reference.multiple) {
+          const arrayName = `${container.name}_${i}_${reference.name}_Refs`;
+          const targetType =
+            collectContainerTypeNames(schema.containers ?? [], moduleName).get(reference.target) ??
+            `${moduleName}_${reference.target}Type`;
+          content += `static const ${targetType}* const ${arrayName}[${targets.length}] = {\n`;
+          for (const target of targets) {
+            content += `    ${target},\n`;
+          }
+          content += `};\n\n`;
+          referenceInit += `    .${reference.name} = ${arrayName},\n`;
+          referenceInit += `    .Num${capitalize(reference.name)} = ${targets.length}U,\n`;
+        } else {
+          referenceInit += `    .${reference.name} = ${targets[0]},\n`;
+        }
+      }
+
       if (options.generateComments) {
         content += `/** @brief ${container.name} instance ${i}${instance.name ? ` - ${instance.name}` : ''} */\n`;
       }
@@ -1308,6 +1397,7 @@ ${content}
         }
       }
 
+      content += referenceInit;
       content += `};\n\n`;
     }
 
@@ -1484,8 +1574,8 @@ ${content}
    */
   private generateLinkTimeConfig(
     config: ModuleConfig,
-    _schema: ModuleSchema,
-    _options: GeneratorOptions
+    schema: ModuleSchema,
+    options: GeneratorOptions
   ): string {
     const moduleName = config.module;
     // 桥接模块使用 flat 配置，无需 ConfigSetType 的 link-time 配置
@@ -1493,12 +1583,8 @@ ${content}
       return '/* Link-Time configuration: using flat bridge config (no ConfigSetType) */\n\n';
     }
 
-    let content = '';
-
-    content += `/* Link-Time configurable data structures */\n`;
-    content += `${moduleName}_ConfigSetType ${moduleName}_Lcfg = {0};`;
-
-    return content;
+    // 容器实例与 ConfigSet 都是 link-time 数据，统一落在本文件
+    return this.generateConfigData(config, schema, options);
   }
 
   /**
