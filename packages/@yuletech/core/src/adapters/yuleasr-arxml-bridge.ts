@@ -15,8 +15,10 @@ import {
 import { parseSwcArxml } from '../arxml-import';
 import type { EcucContainerValue, EcucParameterValue } from '../arxml-import/reader';
 import type {
+  ProjectContainerInstanceValues,
   ProjectContainerValues,
   ProjectModuleValues,
+  ResolvedContainer,
   ResolvedModule,
 } from '../contracts/module-contract';
 
@@ -31,18 +33,22 @@ function arxmlValue(value: unknown): string | number | boolean {
 }
 
 /** 契约容器实例 → ECUC 容器值（每实例一个，SHORT-NAME 唯一，DEFINITION-REF 指向容器定义） */
-function exportContainers(module: ResolvedModule): ArxmlExportContainer[] {
-  return module.containers.flatMap(resolved =>
-    resolved.instances.map((instance, index) => ({
-      name: `${resolved.contract.name}_${index}`,
-      definition: resolved.contract.name,
-      parameters: resolved.contract.parameters
-        .filter(parameter => parameter.type !== 'array')
-        .map(parameter => ({
-          name: arxmlParameterName(parameter.key),
-          value: arxmlValue(instance[parameter.key] ?? parameter.default),
-        })),
-    }))
+function exportContainers(containers: ResolvedContainer[]): ArxmlExportContainer[] {
+  return containers.flatMap(resolved =>
+    resolved.instances.map((instance, index) => {
+      const subContainers = exportContainers(instance.children);
+      return {
+        name: `${resolved.contract.name}_${index}`,
+        definition: resolved.contract.name,
+        parameters: resolved.contract.parameters
+          .filter(parameter => parameter.type !== 'array')
+          .map(parameter => ({
+            name: arxmlParameterName(parameter.key),
+            value: arxmlValue(instance.values[parameter.key] ?? parameter.default),
+          })),
+        subContainers: subContainers.length > 0 ? subContainers : undefined,
+      };
+    })
   );
 }
 
@@ -63,7 +69,7 @@ export function projectToArxml(
         name: arxmlParameterName(parameter.key),
         value: arxmlValue(module.values[parameter.key] ?? parameter.default),
       })),
-    containers: exportContainers(module),
+    containers: exportContainers(module.containers),
   }));
   return serializeArxmlDocument(exported, options);
 }
@@ -104,14 +110,18 @@ function collectParameters(parameters: EcucParameterValue[]): Record<string, unk
   return values;
 }
 
-/** 同定义的容器实例归组：DEFINITION-REF 末段为容器定义名 */
+/** 同定义的容器实例归组：DEFINITION-REF 末段为容器定义名，子容器递归 */
 function importContainers(containers: EcucContainerValue[]): ProjectContainerValues[] {
-  const grouped = new Map<string, Array<Record<string, unknown>>>();
+  const grouped = new Map<string, ProjectContainerInstanceValues[]>();
   for (const container of containers) {
     const segments = container.definitionRef.split('/').filter(Boolean);
     const name = segments.length > 0 ? segments[segments.length - 1] : container.name;
     const instances = grouped.get(name) ?? [];
-    instances.push(collectParameters(container.parameters));
+    const children = importContainers(container.containers);
+    instances.push({
+      values: collectParameters(container.parameters),
+      children: children.length > 0 ? children : undefined,
+    });
     grouped.set(name, instances);
   }
   return [...grouped.entries()].map(([name, instances]) => ({ name, instances }));

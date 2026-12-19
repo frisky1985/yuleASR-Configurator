@@ -189,14 +189,19 @@ describe('契约容器', () => {
         {
           name: 'Port',
           values: {},
-          containers: [{ name: 'PortPin', instances: [{ pinId: 3, pinDirection: 'PORT_PIN_IN' }] }],
+          containers: [
+            { name: 'PortPin', instances: [{ values: { pinId: 3, pinDirection: 'PORT_PIN_IN' } }] },
+          ],
         },
       ],
       [portContract]
     );
     expect(result.ok).toBe(true);
     expect(result.modules[0].containers[0].instances).toEqual([
-      { pin_id: 3, pin_direction: 'PORT_PIN_IN', direction_changeable: false },
+      {
+        values: { pin_id: 3, pin_direction: 'PORT_PIN_IN', direction_changeable: false },
+        children: [],
+      },
     ]);
   });
 
@@ -207,7 +212,10 @@ describe('契约容器', () => {
           name: 'Port',
           values: {},
           containers: [
-            { name: 'PortPin', instances: [{ pin_id: 999, pin_direction: 'PORT_PIN_SIDEWAYS' }] },
+            {
+              name: 'PortPin',
+              instances: [{ values: { pin_id: 999, pin_direction: 'PORT_PIN_SIDEWAYS' } }],
+            },
           ],
         },
       ],
@@ -224,7 +232,13 @@ describe('契约容器', () => {
       containers: [{ ...portContract.containers![0], multiplicity: '2..4' }],
     };
     const result = validateProjectAgainstContracts(
-      [{ name: 'Port', values: {}, containers: [{ name: 'PortPin', instances: [{}] }] }],
+      [
+        {
+          name: 'Port',
+          values: {},
+          containers: [{ name: 'PortPin', instances: [{ values: {} }] }],
+        },
+      ],
       [bounded]
     );
     expect(result.ok).toBe(false);
@@ -243,7 +257,13 @@ describe('契约容器', () => {
 
   it('未声明容器时报错，未知实例字段只告警', () => {
     const unknownContainer = validateProjectAgainstContracts(
-      [{ name: 'Port', values: {}, containers: [{ name: 'PortPinGroup', instances: [{}] }] }],
+      [
+        {
+          name: 'Port',
+          values: {},
+          containers: [{ name: 'PortPinGroup', instances: [{ values: {} }] }],
+        },
+      ],
       [portContract]
     );
     expect(unknownContainer.ok).toBe(false);
@@ -254,7 +274,9 @@ describe('契约容器', () => {
         {
           name: 'Port',
           values: {},
-          containers: [{ name: 'port_pin', instances: [{ pin_id: 1, pull_strength: 2 }] }],
+          containers: [
+            { name: 'port_pin', instances: [{ values: { pin_id: 1, pull_strength: 2 } }] },
+          ],
         },
       ],
       [portContract]

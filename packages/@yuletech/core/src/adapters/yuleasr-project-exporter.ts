@@ -15,6 +15,7 @@ import {
   type ModuleContract,
   type ProjectContainerValues,
   type ProjectModuleValues,
+  type ResolvedContainer,
   type ResolvedModule,
 } from '../contracts/module-contract';
 import type {
@@ -70,7 +71,8 @@ function flattenValues(source: Record<string, unknown>, prefix = ''): Record<str
 }
 
 /**
- * 解析工程里的容器实例段：`[{ name, instances: [{...}] }]`。
+ * 解析工程里的容器实例段：`[{ name, instances: [{ ..., children: [...] }] }]`。
+ * 实例内的 `children` 为保留键，递归解析为子容器实例；其余键为实例参数。
  * 结构非法直接抛错（fail-closed），避免静默丢实例。
  */
 function parseContainers(
@@ -93,12 +95,20 @@ function parseContainers(
     if (!Array.isArray(instances)) {
       throw new Error(`${source}: ${where}[${index}].instances 必须是数组`);
     }
-    instances.forEach((instance, instanceIndex) => {
-      if (!isPlainObject(instance)) {
-        throw new Error(`${source}: ${where}[${index}].instances[${instanceIndex}] 必须是对象`);
-      }
-    });
-    return { name: entry.name, instances: instances as Array<Record<string, unknown>> };
+    const at = `${where}[${index}].instances`;
+    return {
+      name: entry.name,
+      instances: instances.map((instance, instanceIndex) => {
+        if (!isPlainObject(instance)) {
+          throw new Error(`${source}: ${at}[${instanceIndex}] 必须是对象`);
+        }
+        const { children, ...values } = instance;
+        return {
+          values,
+          children: parseContainers(children, source, `${at}[${instanceIndex}].children`),
+        };
+      }),
+    };
   });
 }
 
@@ -249,17 +259,24 @@ export function schemaFromContract(contract: ModuleContract): ModuleSchema {
   };
 }
 
-/** 已解析容器实例 → 生成器 ModuleConfig.containers */
-function containersFromResolved(module: ResolvedModule): Record<string, ContainerConfig[]> {
-  const containers: Record<string, ContainerConfig[]> = {};
-  for (const resolved of module.containers) {
-    containers[resolved.contract.name] = resolved.instances.map((parameters, index) => ({
-      id: `${resolved.contract.name}_${index}`,
-      name: `${resolved.contract.name}_${index}`,
-      parameters,
-    }));
+/** 已解析容器实例 → 生成器 ModuleConfig.containers（递归子容器） */
+function containersFromResolved(
+  containers: ResolvedContainer[]
+): Record<string, ContainerConfig[]> {
+  const out: Record<string, ContainerConfig[]> = {};
+  for (const resolved of containers) {
+    out[resolved.contract.name] = resolved.instances.map((instance, index) => {
+      const id = `${resolved.contract.name}_${index}`;
+      const children = containersFromResolved(instance.children);
+      return {
+        id,
+        name: id,
+        parameters: instance.values,
+        children: Object.keys(children).length > 0 ? children : undefined,
+      };
+    });
   }
-  return containers;
+  return out;
 }
 
 /** 由契约 + 工程值构造生成器所需的 ModuleConfig */
@@ -278,7 +295,7 @@ export function configFromContract(module: ResolvedModule): ModuleConfig {
     module: contract.module,
     version: contract.moduleVersion,
     parameters,
-    containers: containersFromResolved(module),
+    containers: containersFromResolved(module.containers),
     metadata: {
       createdAt: '',
       updatedAt: '',

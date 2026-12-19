@@ -80,8 +80,15 @@ describe('容器实例 → 生成器输入', () => {
       {
         name: 'PortPin',
         instances: [
-          { pin_id: 1, pin_direction: 'PORT_PIN_IN', initial_level: 'PORT_PIN_LEVEL_HIGH' },
-          { pin_id: 2 },
+          {
+            values: {
+              pin_id: 1,
+              pin_direction: 'PORT_PIN_IN',
+              initial_level: 'PORT_PIN_LEVEL_HIGH',
+            },
+            children: undefined,
+          },
+          { values: { pin_id: 2 }, children: undefined },
         ],
       },
     ]);
@@ -135,5 +142,171 @@ describe('容器实例 → 生成器输入', () => {
     expect(source).toContain('.Direction = (Port_PinDirectionType)PORT_PIN_IN');
     expect(source).toContain('.InitialLevel = (Port_PinLevelType)PORT_PIN_LEVEL_HIGH');
     expect(source).toContain('.Pin = ((uint16)2U)');
+  });
+});
+
+const canContractRaw = {
+  schemaVersion: '0.1',
+  module: 'Can',
+  moduleVersion: '1.0.0',
+  arRelease: '4.4.0',
+  variant: 'pre-compile',
+  artifacts: [{ kind: 'header', path: 'config/generated/can_Cfg.h' }],
+  parameters: [
+    {
+      key: 'general.dev_error_detect',
+      macro: 'CAN_DEV_ERROR_DETECT',
+      type: 'boolean',
+      default: true,
+    },
+  ],
+  containers: [
+    {
+      key: 'can_controller',
+      name: 'CanController',
+      multiplicity: '0..*',
+      parameters: [
+        { key: 'controller_id', type: 'integer', default: 0, min: 0, max: 15 },
+        { key: 'base_address', type: 'integer', default: 0 },
+      ],
+      containers: [
+        {
+          key: 'baudrate_config',
+          name: 'BaudrateConfig',
+          multiplicity: '1..*',
+          parameters: [
+            { key: 'baud_rate', type: 'integer', default: 500000, min: 1 },
+            { key: 'prescaler', type: 'integer', default: 0, min: 0 },
+          ],
+        },
+        {
+          key: 'hardware_object',
+          name: 'HardwareObject',
+          multiplicity: '0..*',
+          parameters: [
+            { key: 'hoh', type: 'integer', default: 0, min: 0 },
+            {
+              key: 'hoh_type',
+              type: 'enum',
+              default: 'CAN_HOH_TYPE_RECEIVE',
+              values: ['CAN_HOH_TYPE_RECEIVE', 'CAN_HOH_TYPE_TRANSMIT'],
+            },
+            { key: 'filtering', type: 'boolean', default: false },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+const canProjectDocument = {
+  modules: [
+    {
+      name: 'Can',
+      parameters: [{ name: 'CanDevErrorDetect', value: true }],
+      containers: [
+        {
+          name: 'CanController',
+          instances: [
+            {
+              controller_id: 0,
+              base_address: 0xff000000,
+              children: [
+                { name: 'BaudrateConfig', instances: [{ baudRate: 500000, prescaler: 4 }] },
+                {
+                  name: 'HardwareObject',
+                  instances: [{ hoh: 1, hohType: 'CAN_HOH_TYPE_RECEIVE', filtering: true }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+function resolveCan() {
+  const parsed = parseModuleContract(canContractRaw, 'Can.contract.json');
+  expect(parsed.errors).toEqual([]);
+  const modules = parseProjectDocument(canProjectDocument, 'demo.yuleasr.json');
+  const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
+  expect(validation.errors).toEqual([]);
+  return validation.modules[0];
+}
+
+describe('嵌套容器实例', () => {
+  it('子容器实例递归解析并回填默认值', () => {
+    const module = resolveCan();
+    const controller = module.containers[0];
+    expect(controller.contract.name).toBe('CanController');
+    expect(controller.instances).toHaveLength(1);
+    expect(controller.instances[0].values).toEqual({ controller_id: 0, base_address: 0xff000000 });
+
+    const baudrate = controller.instances[0].children.find(
+      child => child.contract.name === 'BaudrateConfig'
+    );
+    expect(baudrate?.instances[0].values).toEqual({ baud_rate: 500000, prescaler: 4 });
+    expect(baudrate?.instances[0].children).toEqual([]);
+
+    const hoh = controller.instances[0].children.find(
+      child => child.contract.name === 'HardwareObject'
+    );
+    expect(hoh?.instances[0].values).toEqual({
+      hoh: 1,
+      hoh_type: 'CAN_HOH_TYPE_RECEIVE',
+      filtering: true,
+    });
+  });
+
+  it('缺少必需子容器时报错', () => {
+    const parsed = parseModuleContract(canContractRaw, 'Can.contract.json');
+    const modules = parseProjectDocument(
+      {
+        modules: [
+          {
+            name: 'Can',
+            containers: [{ name: 'CanController', instances: [{ values: {}, children: [] }] }],
+          },
+        ],
+      },
+      'broken.yuleasr.json'
+    );
+    const validation = validateProjectAgainstContracts(modules, [parsed.contract!]);
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.join('\n')).toContain('CanController[0].BaudrateConfig');
+    expect(validation.errors.join('\n')).toContain('E_CONTAINER_MISSING');
+  });
+
+  it('config 把子容器映射到 ContainerConfig.children', () => {
+    const config = configFromContract(resolveCan());
+    const controller = config.containers?.['CanController'][0];
+    expect(controller?.parameters).toEqual({ controller_id: 0, base_address: 0xff000000 });
+    expect(controller?.children?.['BaudrateConfig'][0].parameters).toEqual({
+      baud_rate: 500000,
+      prescaler: 4,
+    });
+    expect(controller?.children?.['HardwareObject'][0].parameters.hoh_type).toBe(
+      'CAN_HOH_TYPE_RECEIVE'
+    );
+  });
+
+  it('生成器把控制器与子配置落成 Can_ControllerConfigType 数组', async () => {
+    const { schemas, configs } = buildGenerationInputs([resolveCan()]);
+    const result = await new EcucCodeGenerator().generate(configs.Can, schemas.Can, {
+      outputDir: '.',
+      generateComments: true,
+      deterministic: true,
+      compiler: 'gcc',
+    });
+
+    expect(result.success).toBe(true);
+    const source = result.files.find(file => /Ecuc_Can\.c$/.test(file.path))?.content ?? '';
+    expect(source).toContain('static const Can_ControllerConfigType Can_Controllers[1]');
+    expect(source).toContain('.BaseAddress = ((uint32)4278190080U)');
+    expect(source).toContain('.BaudRate = ((uint32)500000U)');
+    expect(source).toContain('.Prescaler = ((uint16)4U)');
+    expect(source).toContain('.HohType = (Can_HohTypeType)CAN_HOH_TYPE_RECEIVE');
+    expect(source).toContain('.Filtering = STD_ON');
   });
 });

@@ -798,7 +798,7 @@ ${content}
       content += `static const Can_ControllerConfigType Can_Controllers[${controllerCount}] = {\n`;
       for (let i = 0; i < controllerCount; i++) {
         const instance = containers[i];
-        const params = instance.parameters;
+        const params = normalizeInstanceParameters(instance.parameters);
         const baudrateInstances =
           (instance.children?.['BaudrateConfig'] as ContainerConfig[] | undefined) || [];
         const hohInstances =
@@ -809,9 +809,9 @@ ${content}
         if (baudrateInstances.length > 0) {
           const entries: string[] = [];
           for (let b = 0; b < baudrateInstances.length; b++) {
-            const bp = baudrateInstances[b].parameters;
+            const bp = normalizeInstanceParameters(baudrateInstances[b].parameters);
             entries.push(
-              `        { .BaudRate = ${formatCValue(bp['baudRate'] ?? 500000, 'integer')}, .PropSeg = ${formatCValue(bp['propSeg'] ?? 0, 'integer')}, .PhaseSeg1 = ${formatCValue(bp['phaseSeg1'] ?? 0, 'integer')}, .PhaseSeg2 = ${formatCValue(bp['phaseSeg2'] ?? 0, 'integer')}, .SyncJumpWidth = ${formatCValue(bp['syncJumpWidth'] ?? 0, 'integer')}, .Prescaler = ${formatCValue(bp['prescaler'] ?? 0, 'integer')} },`
+              `        { .BaudRate = ${formatCValue(bp['baud_rate'] ?? 500000, 'integer')}, .PropSeg = ${formatCValue(bp['prop_seg'] ?? 0, 'integer')}, .PhaseSeg1 = ${formatCValue(bp['phase_seg1'] ?? 0, 'integer')}, .PhaseSeg2 = ${formatCValue(bp['phase_seg2'] ?? 0, 'integer')}, .SyncJumpWidth = ${formatCValue(bp['sync_jump_width'] ?? 0, 'integer')}, .Prescaler = ${formatCValue(bp['prescaler'] ?? 0, 'integer')} },`
             );
           }
           baudrateLiteral = `(const Can_BaudrateConfigType[]){\n${entries.join('\n')}\n    }`;
@@ -824,9 +824,9 @@ ${content}
         if (hohInstances.length > 0) {
           const entries: string[] = [];
           for (let h = 0; h < hohInstances.length; h++) {
-            const hp = hohInstances[h].parameters;
+            const hp = normalizeInstanceParameters(hohInstances[h].parameters);
             entries.push(
-              `        { .Hoh = ${formatCValue(hp['hoh'] ?? 0, 'integer')}, .HohType = (Can_HohTypeType)${formatCValue(hp['hohType'] ?? 0, 'enum')}, .IdType = (Can_IdTypeType)${formatCValue(hp['idType'] ?? 0, 'enum')}, .FirstId = ${formatCValue(hp['firstId'] ?? 0, 'integer')}, .LastId = ${formatCValue(hp['lastId'] ?? 0, 'integer')}, .ObjectId = ${formatCValue(hp['objectId'] ?? 0, 'integer')}, .Filtering = ${formatCValue(hp['filtering'] ?? false, 'boolean')} },`
+              `        { .Hoh = ${formatCValue(hp['hoh'] ?? 0, 'integer')}, .HohType = (Can_HohTypeType)${formatCValue(hp['hoh_type'] ?? 0, 'enum')}, .IdType = (Can_IdTypeType)${formatCValue(hp['id_type'] ?? 0, 'enum')}, .FirstId = ${formatCValue(hp['first_id'] ?? 0, 'integer')}, .LastId = ${formatCValue(hp['last_id'] ?? 0, 'integer')}, .ObjectId = ${formatCValue(hp['object_id'] ?? 0, 'integer')}, .Filtering = ${formatCValue(hp['filtering'] ?? false, 'boolean')} },`
             );
           }
           hohLiteral = `(const Can_HardwareObjectType[]){\n${entries.join('\n')}\n    }`;
@@ -835,18 +835,18 @@ ${content}
         }
 
         content += `    {\n`;
-        content += `        .ControllerId = ${formatCValue(params['controllerId'] ?? i, 'integer')},\n`;
-        content += `        .BaseAddress = ${formatCValue(params['baseAddress'] ?? 0, 'integer')},\n`;
+        content += `        .ControllerId = ${formatCValue(params['controller_id'] ?? i, 'integer')},\n`;
+        content += `        .BaseAddress = ${formatCValue(params['base_address'] ?? 0, 'integer')},\n`;
         content += `        .BaudrateConfigs = ${baudrateLiteral},\n`;
         content += `        .NumBaudrateConfigs = ${baudrateInstances.length}U,\n`;
         content += `        .HardwareObjects = ${hohLiteral},\n`;
         content += `        .NumHardwareObjects = ${hohInstances.length}U,\n`;
-        content += `        .RxProcessing = ${formatCValue(params['rxProcessing'] ?? 0, 'integer')},\n`;
-        content += `        .TxProcessing = ${formatCValue(params['txProcessing'] ?? 0, 'integer')},\n`;
-        content += `        .BusOffProcessing = ${formatCValue(params['busOffProcessing'] ?? false, 'boolean')},\n`;
-        content += `        .WakeupProcessing = ${formatCValue(params['wakeupProcessing'] ?? false, 'boolean')},\n`;
-        content += `        .WakeupSupport = ${formatCValue(params['wakeupSupport'] ?? false, 'boolean')},\n`;
-        content += `        .DefaultBaudrateIndex = ${formatCValue(params['defaultBaudrateIndex'] ?? 0, 'integer')},\n`;
+        content += `        .RxProcessing = ${formatCValue(params['rx_processing'] ?? 0, 'integer')},\n`;
+        content += `        .TxProcessing = ${formatCValue(params['tx_processing'] ?? 0, 'integer')},\n`;
+        content += `        .BusOffProcessing = ${formatCValue(params['bus_off_processing'] ?? false, 'boolean')},\n`;
+        content += `        .WakeupProcessing = ${formatCValue(params['wakeup_processing'] ?? false, 'boolean')},\n`;
+        content += `        .WakeupSupport = ${formatCValue(params['wakeup_support'] ?? false, 'boolean')},\n`;
+        content += `        .DefaultBaudrateIndex = ${formatCValue(params['default_baudrate_index'] ?? 0, 'integer')},\n`;
         content += `    },\n`;
       }
       content += `};\n\n`;
@@ -882,7 +882,7 @@ ${content}
       content += `static const Mcu_ClockConfigType Mcu_ClockConfigs[${clockCount}] = {\n`;
       for (let i = 0; i < clockCount; i++) {
         const instance = containers[i];
-        const params = instance.parameters;
+        const params = normalizeInstanceParameters(instance.parameters);
         const pllInstances =
           (instance.children?.['PllConfig'] as ContainerConfig[] | undefined) || [];
 
@@ -891,9 +891,9 @@ ${content}
         if (pllInstances.length > 0) {
           const entries: string[] = [];
           for (let p = 0; p < pllInstances.length; p++) {
-            const pp = pllInstances[p].parameters;
+            const pp = normalizeInstanceParameters(pllInstances[p].parameters);
             entries.push(
-              `        { .PllBaseAddr = ${formatCValue(pp['pllBaseAddr'] ?? 0, 'integer')}, .Prediv = ${formatCValue(pp['prediv'] ?? 0, 'integer')}, .Multiplier = ${formatCValue(pp['multiplier'] ?? 0, 'integer')}, .Postdiv1 = ${formatCValue(pp['postdiv1'] ?? 0, 'integer')}, .Postdiv2 = ${formatCValue(pp['postdiv2'] ?? 0, 'integer')}, .Enable = ${formatCValue(pp['enable'] ?? false, 'boolean')} },`
+              `        { .PllBaseAddr = ${formatCValue(pp['pll_base_addr'] ?? 0, 'integer')}, .Prediv = ${formatCValue(pp['prediv'] ?? 0, 'integer')}, .Multiplier = ${formatCValue(pp['multiplier'] ?? 0, 'integer')}, .Postdiv1 = ${formatCValue(pp['postdiv1'] ?? 0, 'integer')}, .Postdiv2 = ${formatCValue(pp['postdiv2'] ?? 0, 'integer')}, .Enable = ${formatCValue(pp['enable'] ?? false, 'boolean')} },`
             );
           }
           pllLiteral = `(const Mcu_PllConfigType[]){\n${entries.join('\n')}\n    }`;
@@ -902,13 +902,13 @@ ${content}
         }
 
         content += `    {\n`;
-        content += `        .PllBaseAddr = ${formatCValue(params['pllBaseAddr'] ?? 0, 'integer')},\n`;
+        content += `        .PllBaseAddr = ${formatCValue(params['pll_base_addr'] ?? 0, 'integer')},\n`;
         content += `        .PllConfigs = ${pllLiteral},\n`;
         content += `        .NumPllConfigs = ${pllInstances.length}U,\n`;
-        content += `        .ClockSource = ${formatCValue(params['clockSource'] ?? 0, 'integer')},\n`;
-        content += `        .ArmDiv = ${formatCValue(params['armDiv'] ?? 0, 'integer')},\n`;
-        content += `        .AxiDiv = ${formatCValue(params['axiDiv'] ?? 0, 'integer')},\n`;
-        content += `        .AhbDiv = ${formatCValue(params['ahbDiv'] ?? 0, 'integer')},\n`;
+        content += `        .ClockSource = ${formatCValue(params['clock_source'] ?? 0, 'integer')},\n`;
+        content += `        .ArmDiv = ${formatCValue(params['arm_div'] ?? 0, 'integer')},\n`;
+        content += `        .AxiDiv = ${formatCValue(params['axi_div'] ?? 0, 'integer')},\n`;
+        content += `        .AhbDiv = ${formatCValue(params['ahb_div'] ?? 0, 'integer')},\n`;
         content += `    },\n`;
       }
       content += `};\n\n`;
@@ -919,8 +919,8 @@ ${content}
     if (ramInstances.length > 0) {
       content += `static const Mcu_RamSectionType Mcu_RamSections[${ramInstances.length}] = {\n`;
       for (let r = 0; r < ramInstances.length; r++) {
-        const rp = ramInstances[r].parameters;
-        content += `    { .RamBaseAddr = ${formatCValue(rp['ramBaseAddr'] ?? 0, 'integer')}, .RamSize = ${formatCValue(rp['ramSize'] ?? 0, 'integer')}, .RamDefaultValue = ${formatCValue(rp['ramDefaultValue'] ?? 0, 'integer')} },\n`;
+        const rp = normalizeInstanceParameters(ramInstances[r].parameters);
+        content += `    { .RamBaseAddr = ${formatCValue(rp['ram_base_addr'] ?? 0, 'integer')}, .RamSize = ${formatCValue(rp['ram_size'] ?? 0, 'integer')}, .RamDefaultValue = ${formatCValue(rp['ram_default_value'] ?? 0, 'integer')} },\n`;
       }
       content += `};\n\n`;
     }

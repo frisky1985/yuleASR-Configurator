@@ -87,7 +87,10 @@ const resolvedPort: ResolvedModule = validateProjectAgainstContracts(
       containers: [
         {
           name: 'PortPin',
-          instances: [{ pin_id: 1, pin_direction: 'PORT_PIN_IN' }, { pin_id: 2 }],
+          instances: [
+            { values: { pin_id: 1, pin_direction: 'PORT_PIN_IN' } },
+            { values: { pin_id: 2 } },
+          ],
         },
       ],
     },
@@ -111,8 +114,14 @@ describe('容器实例 ARXML 往返', () => {
       {
         name: 'PortPin',
         instances: [
-          { pin_id: 1, pin_direction: 'PORT_PIN_IN' },
-          { pin_id: 2, pin_direction: 'PORT_PIN_OUT' },
+          {
+            values: { pin_id: 1, pin_direction: 'PORT_PIN_IN' },
+            children: undefined,
+          },
+          {
+            values: { pin_id: 2, pin_direction: 'PORT_PIN_OUT' },
+            children: undefined,
+          },
         ],
       },
     ]);
@@ -120,5 +129,75 @@ describe('容器实例 ARXML 往返', () => {
     const validation = validateProjectAgainstContracts(modules, [portContract]);
     expect(validation.ok).toBe(true);
     expect(validation.modules[0].containers[0].instances).toHaveLength(2);
+  });
+
+  it('子容器导出为 SUB-CONTAINERS 并可还原', () => {
+    const canContract: ModuleContract = {
+      schemaVersion: '0.1',
+      module: 'Can',
+      moduleVersion: '1.0.0',
+      arRelease: '4.4.0',
+      variant: 'pre-compile',
+      artifacts: [{ kind: 'header', path: 'config/generated/can_Cfg.h' }],
+      parameters: [
+        { key: 'controllers', macro: 'CAN_NUM_CONTROLLERS', type: 'integer', default: 1 },
+      ],
+      containers: [
+        {
+          key: 'can_controller',
+          name: 'CanController',
+          multiplicity: '0..*',
+          parameters: [{ key: 'controller_id', type: 'integer', default: 0, min: 0 }],
+          containers: [
+            {
+              key: 'baudrate_config',
+              name: 'BaudrateConfig',
+              multiplicity: '0..*',
+              parameters: [{ key: 'baud_rate', type: 'integer', default: 500000, min: 1 }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const resolvedCan = validateProjectAgainstContracts(
+      [
+        {
+          name: 'Can',
+          values: {},
+          containers: [
+            {
+              name: 'CanController',
+              instances: [
+                {
+                  values: { controller_id: 0 },
+                  children: [
+                    { name: 'BaudrateConfig', instances: [{ values: { baud_rate: 250000 } }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      [canContract]
+    ).modules[0];
+
+    const arxml = projectToArxml([resolvedCan]);
+    expect(arxml).toContain('<SUB-CONTAINERS>');
+    expect(arxml).toContain('<SHORT-NAME>BaudrateConfig_0</SHORT-NAME>');
+
+    const modules = arxmlToProject(arxml, 'can.arxml');
+    const controller = modules[0].containers?.[0].instances[0];
+    expect(controller?.children?.[0]).toEqual({
+      name: 'BaudrateConfig',
+      instances: [{ values: { baud_rate: 250000 }, children: undefined }],
+    });
+
+    const validation = validateProjectAgainstContracts(modules, [canContract]);
+    expect(validation.ok).toBe(true);
+    expect(
+      validation.modules[0].containers[0].instances[0].children[0].instances[0].values
+    ).toEqual({ baud_rate: 250000 });
   });
 });

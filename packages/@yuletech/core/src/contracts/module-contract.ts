@@ -64,10 +64,18 @@ export interface ModuleContract {
 }
 
 /** 工程中的容器实例（与具体工程文件格式解耦） */
+/** 工程中的一个容器实例：平铺参数 + 可选子容器实例 */
+export interface ProjectContainerInstanceValues {
+  /** 实例参数（键为工程中出现的参数名，容器内相对） */
+  values: Record<string, unknown>;
+  /** 子容器实例（键为子容器 name/key） */
+  children?: ProjectContainerValues[];
+}
+
 export interface ProjectContainerValues {
   /** 容器定义名，按契约 name/key 归一化匹配 */
   name: string;
-  instances: Array<Record<string, unknown>>;
+  instances: ProjectContainerInstanceValues[];
 }
 
 /** 工程中的模块实例（与具体工程文件格式解耦） */
@@ -88,10 +96,16 @@ export interface ProjectValidationIssue {
   message: string;
 }
 
+/** 已解析的容器实例：参数已回填契约默认值，子容器递归解析 */
+export interface ResolvedContainerInstance {
+  /** 键为契约容器参数 key */
+  values: Record<string, unknown>;
+  children: ResolvedContainer[];
+}
+
 export interface ResolvedContainer {
   contract: ContractContainer;
-  /** 每个实例的参数（键为契约容器参数 key，缺省已回填契约 default） */
-  instances: Array<Record<string, unknown>>;
+  instances: ResolvedContainerInstance[];
 }
 
 export interface ResolvedModule {
@@ -496,13 +510,13 @@ function lookupContainerParameter(
   return hits.size === 1 ? [...hits][0] : undefined;
 }
 
-/** 工程容器名 → 契约顶层容器（name/key 归一化后等价匹配） */
+/** 工程容器名 → 契约同级容器（name/key 归一化后等价匹配） */
 function findContractContainer(
-  contract: ModuleContract,
+  declared: ContractContainer[],
   projectName: string
 ): ContractContainer | undefined {
   const normalized = normalizeKeyName(projectName);
-  return (contract.containers ?? []).find(
+  return declared.find(
     container =>
       normalizeKeyName(container.name) === normalized ||
       normalizeKeyName(container.key) === normalized
@@ -510,34 +524,32 @@ function findContractContainer(
 }
 
 function resolveContainers(
-  module: ProjectModuleValues,
-  contract: ModuleContract,
-  issues: ProjectValidationIssue[]
+  moduleName: string,
+  declared: ContractContainer[],
+  provided: ProjectContainerValues[],
+  issues: ProjectValidationIssue[],
+  label = ''
 ): ResolvedContainer[] {
-  const add = (
-    severity: 'error' | 'warning',
-    code: string,
-    label: string,
-    message: string
-  ): void => {
-    issues.push({ severity, code, module: module.name, parameter: label, message });
+  const add = (severity: 'error' | 'warning', code: string, at: string, message: string): void => {
+    issues.push({ severity, code, module: moduleName, parameter: at, message });
   };
+  const qualify = (name: string): string => (label ? `${label}.${name}` : name);
 
   const resolved: ResolvedContainer[] = [];
-  const provided = new Set<string>();
+  const seen = new Set<string>();
 
-  for (const projectContainer of module.containers ?? []) {
-    const container = findContractContainer(contract, projectContainer.name);
+  for (const projectContainer of provided) {
+    const container = findContractContainer(declared, projectContainer.name);
     if (!container) {
       add(
         'error',
         'E_CONTAINER_UNKNOWN',
-        projectContainer.name,
-        `工程容器 ${projectContainer.name} 未在契约中声明`
+        qualify(projectContainer.name),
+        `工程容器 ${qualify(projectContainer.name)} 未在契约中声明`
       );
       continue;
     }
-    provided.add(container.name);
+    seen.add(container.name);
 
     const instances = projectContainer.instances;
     const { min, max } = parseMultiplicity(container.multiplicity);
@@ -545,8 +557,8 @@ function resolveContainers(
       add(
         'error',
         'E_CONTAINER_MULTIPLICITY',
-        container.name,
-        `容器 ${container.name} 实例数 ${instances.length} 不满足 multiplicity ${container.multiplicity}`
+        qualify(container.name),
+        `容器 ${qualify(container.name)} 实例数 ${instances.length} 不满足 multiplicity ${container.multiplicity}`
       );
     }
 
@@ -556,46 +568,52 @@ function resolveContainers(
       defaults[parameter.key] = parameter.default;
     }
 
-    const resolvedInstances = instances.map((instance, instanceIndex) => {
-      const values: Record<string, unknown> = { ...defaults };
-      const unknown: string[] = [];
-      for (const [name, value] of Object.entries(instance)) {
-        const parameter = lookupContainerParameter(container, index, name);
-        if (!parameter) {
-          unknown.push(name);
-          continue;
+    const resolvedInstances: ResolvedContainerInstance[] = instances.map(
+      (instance, instanceIndex) => {
+        const at = `${qualify(container.name)}[${instanceIndex}]`;
+        const values: Record<string, unknown> = { ...defaults };
+        const unknown: string[] = [];
+        for (const [name, value] of Object.entries(instance.values)) {
+          const parameter = lookupContainerParameter(container, index, name);
+          if (!parameter) {
+            unknown.push(name);
+            continue;
+          }
+          checkValue(moduleName, parameter, value, issues, `${at}.${parameter.key}`);
+          values[parameter.key] = value;
         }
-        checkValue(
-          module.name,
-          parameter,
-          value,
-          issues,
-          `${container.name}[${instanceIndex}].${parameter.key}`
-        );
-        values[parameter.key] = value;
+        if (unknown.length > 0) {
+          add(
+            'warning',
+            'W_CONTAINER_PARAM_UNKNOWN',
+            at,
+            `容器 ${at} 的以下参数未映射到契约，已忽略: ${unknown.join(', ')}`
+          );
+        }
+        return {
+          values,
+          children: resolveContainers(
+            moduleName,
+            container.containers ?? [],
+            instance.children ?? [],
+            issues,
+            at
+          ),
+        };
       }
-      if (unknown.length > 0) {
-        add(
-          'warning',
-          'W_CONTAINER_PARAM_UNKNOWN',
-          container.name,
-          `容器 ${container.name}[${instanceIndex}] 的以下参数未映射到契约，已忽略: ${unknown.join(', ')}`
-        );
-      }
-      return values;
-    });
+    );
 
     resolved.push({ contract: container, instances: resolvedInstances });
   }
 
-  for (const container of contract.containers ?? []) {
+  for (const container of declared) {
     const { min } = parseMultiplicity(container.multiplicity);
-    if (min > 0 && !provided.has(container.name)) {
+    if (min > 0 && !seen.has(container.name)) {
       add(
         'error',
         'E_CONTAINER_MISSING',
-        container.name,
-        `契约要求容器 ${container.name} 至少 ${min} 个实例，工程未提供`
+        qualify(container.name),
+        `契约要求容器 ${qualify(container.name)} 至少 ${min} 个实例，工程未提供`
       );
     }
   }
@@ -662,7 +680,12 @@ export function validateProjectAgainstContracts(
       });
     }
 
-    const containers = resolveContainers(module, contract, issues);
+    const containers = resolveContainers(
+      module.name,
+      contract.containers ?? [],
+      module.containers ?? [],
+      issues
+    );
     resolved.push({ name: module.name, contract, values, unresolved, containers });
   }
 
