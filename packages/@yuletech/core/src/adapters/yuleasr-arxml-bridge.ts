@@ -50,15 +50,10 @@ export function shortNameToPath(shortName: string): string {
   return translated.join('.');
 }
 
-function exportContainers(
-  containers: ResolvedContainer[],
-  moduleName: string,
-  arRelease: string
-): ArxmlExportContainer[] {
-  const baseRef = `/${arRelease}/${moduleName}/${moduleName}`;
+function exportContainers(containers: ResolvedContainer[]): ArxmlExportContainer[] {
   return containers.flatMap(resolved =>
     resolved.instances.map(instance => {
-      const subContainers = exportContainers(instance.children, moduleName, arRelease);
+      const subContainers = exportContainers(instance.children);
       const references = (resolved.contract.references ?? [])
         .map(reference => {
           const value = instance.values[reference.key];
@@ -66,7 +61,8 @@ function exportContainers(
           const list = Array.isArray(value) ? value : [value];
           const values = list
             .filter((item): item is string => typeof item === 'string')
-            .map(item => `${baseRef}/${pathToShortName(item)}`);
+            // VALUE-REF 指向值空间的容器实例路径，而不是定义空间
+            .map(item => `/${pathToShortName(item)}`);
           return values.length > 0 ? { name: reference.key, values } : null;
         })
         .filter((reference): reference is { name: string; values: string[] } => reference !== null);
@@ -104,7 +100,7 @@ export function projectToArxml(
         name: arxmlParameterName(parameter.key),
         value: arxmlValue(module.values[parameter.key] ?? parameter.default),
       })),
-    containers: exportContainers(module.containers, module.name, module.contract.arRelease),
+    containers: exportContainers(module.containers),
   }));
   return serializeArxmlDocument(exported, options);
 }

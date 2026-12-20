@@ -25,6 +25,9 @@ import {
 } from './versions';
 import { variantOf } from './version-gates';
 
+/** ECUC 定义引用根：所有 DEFINITION-REF 均为 AUTOSAR 绝对路径（EcucDefs 空间） */
+export const ECUC_DEFINITION_ROOT = '/AUTOSAR/EcucDefs';
+
 /** 导出参数值（数值/布尔按 ECUC-NUMERICAL-PARAM-VALUE，其余按文本值） */
 export interface ArxmlExportParameter {
   name: string;
@@ -104,13 +107,13 @@ function formatValue(p: ArxmlExportParameter): string {
   return xmlEncode(String(p.value));
 }
 
-/** 单个参数值元素 */
-function serializeParam(p: ArxmlExportParameter, indent: string): string {
+/** 单个参数值元素；baseRef 为所属容器/模块的定义路径（AUTOSAR 绝对路径） */
+function serializeParam(p: ArxmlExportParameter, indent: string, baseRef: string): string {
   const dest = paramDest(p);
   const tag = paramValueTag(p);
   return [
     `${indent}<${tag}>`,
-    `${indent}  <DEFINITION-REF DEST="${dest}">/${xmlEncode(p.name)}</DEFINITION-REF>`,
+    `${indent}  <DEFINITION-REF DEST="${dest}">${xmlEncode(`${baseRef}/${p.name}`)}</DEFINITION-REF>`,
     `${indent}  <VALUE>${formatValue(p)}</VALUE>`,
     `${indent}</${tag}>`,
   ].join('\n');
@@ -126,7 +129,7 @@ function serializeContainer(c: ArxmlExportContainer, baseRef: string, indent: st
   ];
   if (c.parameters && c.parameters.length > 0) {
     lines.push(`${indent}  <PARAMETER-VALUES>`);
-    for (const p of c.parameters) lines.push(serializeParam(p, `${indent}    `));
+    for (const p of c.parameters) lines.push(serializeParam(p, `${indent}    `, ref));
     lines.push(`${indent}  </PARAMETER-VALUES>`);
   }
   if (c.references && c.references.length > 0) {
@@ -156,7 +159,8 @@ function serializeContainer(c: ArxmlExportContainer, baseRef: string, indent: st
 
 /** 模块序列化（ECUC-MODULE-CONFIGURATION-VALUES） */
 function serializeModule(m: ArxmlExportModule, indent: string): string {
-  const modRef = `/${m.version ?? '4.4.0'}/${m.name}/${m.name}`;
+  const defBase = `${ECUC_DEFINITION_ROOT}/${m.name}`;
+  const modRef = `${defBase}/${m.name}`;
   const lines = [
     `${indent}<AR-PACKAGE>`,
     `${indent}  <SHORT-NAME>${xmlEncode(m.name)}</SHORT-NAME>`,
@@ -167,12 +171,12 @@ function serializeModule(m: ArxmlExportModule, indent: string): string {
   ];
   if (m.parameters && m.parameters.length > 0) {
     lines.push(`${indent}      <PARAMETER-VALUES>`);
-    for (const p of m.parameters) lines.push(serializeParam(p, `${indent}        `));
+    for (const p of m.parameters) lines.push(serializeParam(p, `${indent}        `, defBase));
     lines.push(`${indent}      </PARAMETER-VALUES>`);
   }
   if (m.containers && m.containers.length > 0) {
     lines.push(`${indent}      <CONTAINERS>`);
-    for (const c of m.containers) lines.push(serializeContainer(c, m.name, `${indent}        `));
+    for (const c of m.containers) lines.push(serializeContainer(c, defBase, `${indent}        `));
     lines.push(`${indent}      </CONTAINERS>`);
   }
   lines.push(

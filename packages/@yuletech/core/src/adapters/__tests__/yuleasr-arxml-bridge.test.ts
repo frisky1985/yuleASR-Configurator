@@ -104,7 +104,7 @@ describe('容器实例 ARXML 往返', () => {
     expect(arxml).toContain('<SHORT-NAME>PortPin_0</SHORT-NAME>');
     expect(arxml).toContain('<SHORT-NAME>PortPin_1</SHORT-NAME>');
     expect(
-      arxml.match(/<DEFINITION-REF DEST="ECUC-PARAM-CONF-CONTAINER-DEF">Port\/PortPin</g)
+      arxml.match(/<DEFINITION-REF DEST="ECUC-PARAM-CONF-CONTAINER-DEF">\/AUTOSAR\/EcucDefs\/Port\/PortPin</g)
     ).toHaveLength(2);
   });
 
@@ -235,7 +235,7 @@ describe('引用值 ARXML 往返', () => {
 
     const arxml = projectToArxml([resolved]);
     expect(arxml).toContain('<REFERENCE-VALUES>');
-    expect(arxml).toContain('/4.4.0/Port/Port/PortPin_0');
+    expect(arxml).toContain('<VALUE-REF DEST="ECUC-CONTAINER-VALUE">/PortPin_0</VALUE-REF>');
 
     const modules = arxmlToProject(arxml, 'port.arxml');
     expect(modules[0].containers?.[0].instances[1].values.linked_pin).toBe('PortPin.0');

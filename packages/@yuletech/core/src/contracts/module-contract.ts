@@ -883,13 +883,14 @@ export function validateProjectAgainstContracts(
     const implicitContainers: ProjectContainerValues[] = [];
     const flatValues: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(module.values)) {
-      const container = Array.isArray(value)
+      const items = Array.isArray(value) ? (value as unknown[]) : undefined;
+      const container = items
         ? findContractContainer(contract.containers ?? [], name)
         : undefined;
-      if (container && value.every(item => isPlainObject(item))) {
+      if (container && items && items.every(isPlainObject)) {
         implicitContainers.push({
           name: container.name,
-          instances: value.map(item => ({ values: item as Record<string, unknown> })),
+          instances: items.map(item => ({ values: item as Record<string, unknown> })),
         });
         continue;
       }

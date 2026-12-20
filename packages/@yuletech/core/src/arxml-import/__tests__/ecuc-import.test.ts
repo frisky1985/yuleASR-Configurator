@@ -394,28 +394,28 @@ describe('ECUC 值层导入 — 导出导入闭环', () => {
     const m: EcucModuleConfigValue = parsed.ecucModules[0];
     expect(m.name).toBe('Can');
     expect(m.moduleDefRef).toBe('Can');
-    expect(m.definitionRef).toBe('/4.4.0/Can/Can');
+    expect(m.definitionRef).toBe('/AUTOSAR/EcucDefs/Can/Can');
 
-    // 参数：name/value 与导出输入一致（definitionRef = 导出侧 /name）
+    // 参数：name/value 与导出输入一致（definitionRef = 模块/容器定义路径 + 参数名）
     expect(m.parameters).toEqual([
-      { name: 'CanMainFunctionPeriod', definitionRef: '/CanMainFunctionPeriod', value: 0.01 },
-      { name: 'CanDevErrorDetect', definitionRef: '/CanDevErrorDetect', value: true },
-      { name: 'CanVersionInfoApi', definitionRef: '/CanVersionInfoApi', value: false },
-      { name: 'CanControllerMode', definitionRef: '/CanControllerMode', value: 'HW' },
+      { name: 'CanMainFunctionPeriod', definitionRef: '/AUTOSAR/EcucDefs/Can/CanMainFunctionPeriod', value: 0.01 },
+      { name: 'CanDevErrorDetect', definitionRef: '/AUTOSAR/EcucDefs/Can/CanDevErrorDetect', value: true },
+      { name: 'CanVersionInfoApi', definitionRef: '/AUTOSAR/EcucDefs/Can/CanVersionInfoApi', value: false },
+      { name: 'CanControllerMode', definitionRef: '/AUTOSAR/EcucDefs/Can/CanControllerMode', value: 'HW' },
     ]);
 
-    // 容器：name/parameters 递归还原（定义引用与导出侧一致：容器无前导 /，参数为 /name）
+    // 容器：name/parameters 递归还原（定义引用与导出侧一致：定义引用统一为 /AUTOSAR/EcucDefs 绝对路径）
     expect(m.containers).toHaveLength(1);
     expect(m.containers[0].name).toBe('CanController');
-    expect(m.containers[0].definitionRef).toBe('Can/CanController');
+    expect(m.containers[0].definitionRef).toBe('/AUTOSAR/EcucDefs/Can/CanController');
     expect(m.containers[0].parameters).toEqual([
-      { name: 'CanControllerBaudRate', definitionRef: '/CanControllerBaudRate', value: 500000 },
+      { name: 'CanControllerBaudRate', definitionRef: '/AUTOSAR/EcucDefs/Can/CanController/CanControllerBaudRate', value: 500000 },
     ]);
     expect(m.containers[0].containers).toHaveLength(1);
     expect(m.containers[0].containers[0].name).toBe('CanFilter');
-    expect(m.containers[0].containers[0].definitionRef).toBe('Can/CanController/CanFilter');
+    expect(m.containers[0].containers[0].definitionRef).toBe('/AUTOSAR/EcucDefs/Can/CanController/CanFilter');
     expect(m.containers[0].containers[0].parameters).toEqual([
-      { name: 'CanFilterId', definitionRef: '/CanFilterId', value: 0 },
+      { name: 'CanFilterId', definitionRef: '/AUTOSAR/EcucDefs/Can/CanController/CanFilter/CanFilterId', value: 0 },
     ]);
   });
 });

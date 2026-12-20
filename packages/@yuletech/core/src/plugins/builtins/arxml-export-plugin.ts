@@ -38,13 +38,13 @@ function configToArxml(
 
     lines.push(`          <SHORT-NAME>${moduleName}</SHORT-NAME>`);
     lines.push('          <DEFINITION-REF>');
-    lines.push(`            /${data.version ?? '4.4.0'}/${moduleName}/${moduleName}`);
+    lines.push(`            /AUTOSAR/EcucDefs/${moduleName}/${moduleName}`);
     lines.push('          </DEFINITION-REF>');
     lines.push(`          <ECUC-CONTAINER-VALUES>`);
 
     for (const [key, value] of Object.entries(params)) {
       lines.push('            <ECUC-NUMERICAL-PARAM-VALUE>');
-      lines.push(`              <DEFINITION-REF>/${moduleName}/${key}</DEFINITION-REF>`);
+      lines.push(`              <DEFINITION-REF>/AUTOSAR/EcucDefs/${moduleName}/${key}</DEFINITION-REF>`);
       lines.push(`              <VALUE>${String(value)}</VALUE>`);
       lines.push('            </ECUC-NUMERICAL-PARAM-VALUE>');
     }
