@@ -27,7 +27,7 @@
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-i18next": "^17.0.11",
-    "react-router-dom": "^7.18.2",
+    "react-router-dom": "^7.18.5",
     "tailwind-merge": "^3.6.0",
     "yuleasr-editor-core": "workspace:*",
     "zustand": "^5.0.14"
@@ -49,7 +49,7 @@
     "postcss": "^8.5.26",
     "tailwindcss": "^4.3.3",
     "typescript": "~7.0.2",
-    "vite": "^8.2.4",
+    "vite": "^8.4.5",
     "vitest": "^4.1.12"
   },
   "license": "Proprietary"
